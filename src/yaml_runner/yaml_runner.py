@@ -36,7 +36,7 @@ from . import command_builder, command_runner
 from .config_readers import HierarchicalConfigReader, SimpleConfigReader
 from .exceptions import ConfigLoadError
 from .parser import ParserBuilder
-from .models import CompletedCommand
+from .models import CompletedCommand, ParsedCommand
 
 class YamlRunner():
     """YamlRunner class for executing commands from a YAML configuration file.
@@ -51,7 +51,9 @@ class YamlRunner():
                  program:str='',
                  hierarchical: bool=False,
                  fail_fast=True,
-                 parser_class:type[argparse.ArgumentParser]=argparse.ArgumentParser):
+                 parser_class:type[argparse.ArgumentParser]=argparse.ArgumentParser,
+                 timeout: float | None = None,
+                 hang_after: float | None = None):
         """Initiate a YamlRunner object
 
         Args:
@@ -60,6 +62,11 @@ class YamlRunner():
             hierarchical (bool, Optional): Process the yaml hierarchically. Defaults to False.
             fail_fast (bool, Optional): Prevent command list from continuing after a command has failed.
                                         Defaults to True.
+            parser_class (type, Optional): ArgumentParser class used to build the parser.
+            timeout (float, Optional): Default timeout in seconds for each command, used
+                when a command doesn't set its own. Defaults to None (no timeout).
+            hang_after (float, Optional): Default hang check in seconds: stop a command
+                that writes no output for this long. Defaults to None (no check).
         """
         if hierarchical:
             self._config_reader_class = HierarchicalConfigReader
@@ -68,6 +75,8 @@ class YamlRunner():
 
         self._program = program
         self._fail_fast = fail_fast
+        self._timeout = timeout
+        self._hang_after = hang_after
         self._parser_builder = ParserBuilder(parser_class, program)
         self.config = config
 
@@ -125,7 +134,12 @@ class YamlRunner():
                 f'Config argument must of type IO, str or dict. Got type: [{type(config)}]')
 
     def execute(
-            self, args: list[str], config: dict|io.IOBase|str = None) -> list[CompletedCommand]:
+            self,
+            args: list[str],
+            config: dict|io.IOBase|str = None,
+            *,
+            timeout: float | None = None,
+            hang_after: float | None = None) -> list[CompletedCommand]:
         """
         This function runs a script with specified configuration and arguments,
         processing command line arguments and executing commands.
@@ -134,6 +148,10 @@ class YamlRunner():
             args (list): The arguments passed to the script.
             config (dict|io.IOBase|str): Yaml configuration of commands that can be run.
                 Defaults to None. If None, config comes from class self attributes.
+            timeout (float, Optional): Timeout in seconds for each command. Overrides
+                the command's ``timeout`` key and the YamlRunner default.
+            hang_after (float, Optional): Hang check in seconds. Overrides the
+                command's ``hang_after`` key and the YamlRunner default.
 
         Returns:
             list[CompletedCommand]: Returns a list of information about each command
@@ -147,8 +165,13 @@ class YamlRunner():
             print('\n'.join(completion))
             return [CompletedCommand(0, '', '')]
         else:
-            built_commands = self.plan(args)
-            return command_runner.run_commands(built_commands, self._fail_fast)
+            parsed_command, built_commands = self._prepare(args)
+            node = parsed_command.node
+            return command_runner.run_commands(
+                built_commands,
+                self._fail_fast,
+                timeout=_first_set(timeout, node and node.timeout, self._timeout),
+                hang_after=_first_set(hang_after, node and node.hang_after, self._hang_after))
 
     def plan(self, args: list[str], config: dict|io.IOBase|str = None) -> list[str]:
         """Return the shell commands that :meth:`execute` would run, without running them.
@@ -169,8 +192,12 @@ class YamlRunner():
         """
         if config is not None:
             self.config = config
+        return self._prepare(args)[1]
+
+    def _prepare(self, args: list[str]) -> tuple[ParsedCommand, list[str]]:
+        """Parse the arguments and build the commands to run."""
         parsed_command = self._parser.parse(args)
-        return command_builder.build_commands(parsed_command)
+        return parsed_command, command_builder.build_commands(parsed_command)
 
     def run(
         self,
@@ -195,3 +222,11 @@ class YamlRunner():
 
     def get_completion(self, completion_shell: str):
         return self._parser.get_completion(completion_shell)
+
+
+def _first_set(*values):
+    """Return the first value that isn't None (or None)."""
+    for value in values:
+        if value is not None:
+            return value
+    return None

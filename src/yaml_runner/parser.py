@@ -59,6 +59,8 @@ class Parser:
             raise InvalidCommandError(
                 "Provided args don't correspond to any known command.")
         passthrough_allowed = data.pop("passthrough_allowed")
+        node = data.pop("_yr_node", None)
+        path = data.pop("_yr_path", [])
 
         if passthrough and not passthrough_allowed:
             raise InvalidCommandError(
@@ -67,7 +69,9 @@ class Parser:
         return ParsedCommand(
             commands=commands,
             params=data,
-            passthrough=passthrough
+            passthrough=passthrough,
+            node=node,
+            path=list(path)
         )
 
     def get_completion(self, completion_shell: str):
@@ -98,6 +102,7 @@ class ParserBuilder:
         self,
         subparser: argparse._SubParsersAction,
         command_nodes: dict[str, CommandNode],
+        path: tuple[str, ...] = (),
     ):
         """Recursively build parser for commands and nested subcommands."""
         for name, command_node in command_nodes.items():
@@ -110,6 +115,7 @@ class ParserBuilder:
 
             if command_node.command:
                 self._add_command(cmd_parser, command_node)
+                cmd_parser.set_defaults(_yr_node=command_node, _yr_path=path + (name,))
                 self._add_arguments(cmd_parser, command_node.arguments)
                 self._setup_passthrough(cmd_parser, command_node.passthrough)
 
@@ -118,6 +124,7 @@ class ParserBuilder:
                 self._build_recursive(
                     cmd_subparser,
                     command_node.subcommands,
+                    path + (name,),
                 )
 
     def _add_command(

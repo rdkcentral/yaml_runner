@@ -22,7 +22,7 @@
 
 from .base_config_reader import BaseConfigReader
 from ..exceptions import ConfigValidationError
-from ..models import CommandNode, COMMAND_SECTIONS
+from ..models import CommandNode, COMMAND_SECTIONS, SCALAR_SECTIONS
 
 class HierarchicalConfigReader(BaseConfigReader):
     """Takes a hierarchical config in dictionary form and extracts into concrete models."""
@@ -46,6 +46,10 @@ class HierarchicalConfigReader(BaseConfigReader):
         """
         result = {}
 
+        def _is_section(section, section_value):
+            return section in COMMAND_SECTIONS or (
+                section in SCALAR_SECTIONS and not isinstance(section_value, dict))
+
         for key, value in config.items():
             if not isinstance(value, dict):
                 continue
@@ -56,7 +60,7 @@ class HierarchicalConfigReader(BaseConfigReader):
                 result[key] = {
                     section: section_value
                     for section, section_value in value.items()
-                    if section in COMMAND_SECTIONS
+                    if _is_section(section, section_value)
                 }
                 result[key].update(child)
 
@@ -64,7 +68,7 @@ class HierarchicalConfigReader(BaseConfigReader):
                 result[key] = {
                     section: section_value
                     for section, section_value in value.items()
-                    if section in COMMAND_SECTIONS
+                    if _is_section(section, section_value)
                 }
 
                 result[key].update(child)
@@ -94,7 +98,8 @@ class HierarchicalConfigReader(BaseConfigReader):
         """
         subcommands = {}
         for key, value in data.items():
-            if key in COMMAND_SECTIONS:
+            if key in COMMAND_SECTIONS or (
+                    key in SCALAR_SECTIONS and not isinstance(value, dict)):
                 continue
 
             subcommands[key] = self._build_command_node(value, path + "." + key)

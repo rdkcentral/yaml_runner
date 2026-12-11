@@ -101,6 +101,9 @@ def _get_yr_settings(global_cfg:dict) -> dict:
         settings.update({'hierarchical' : True})
     if global_cfg.get('fail_fast',True) is False:
         settings.update({'fail_fast':False})
+    for key in ('timeout', 'hang_after'):
+        if global_cfg.get(key) is not None:
+            settings.update({key: float(global_cfg[key])})
     return settings
 
 def main():
