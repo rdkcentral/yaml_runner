@@ -42,7 +42,7 @@ class HierarchicalConfigReader(BaseConfigReader):
         """True if value is a command, or a group containing a command."""
         if not isinstance(value, dict):
             return False
-        if "command" in value:
+        if "command" in value or isinstance(value.get("steps"), list):
             return True
         return any(cls._is_node(child)
                    for key, child in value.items()

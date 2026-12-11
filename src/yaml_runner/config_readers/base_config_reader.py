@@ -26,7 +26,7 @@ from abc import ABC, abstractmethod
 from pydantic import ValidationError
 
 from ..exceptions import ConfigValidationError
-from ..models import CommandNode, STRUCTURAL_SECTIONS
+from ..models import CommandNode, StepNode, STEP_SECTIONS, STRUCTURAL_SECTIONS
 
 class BaseConfigReader(ABC):
     """Takes a config in dictionary form and extracts into concrete models."""
@@ -80,9 +80,10 @@ class BaseConfigReader(ABC):
                 subcommands = subcommands,
                 timeout = _scalar(data, "timeout"),
                 hang_after = _scalar(data, "hang_after"),
-                metadata = metadata
+                metadata = metadata,
+                steps = _steps(data.get("steps"))
             )
-        except ValidationError as e:
+        except (ValidationError, ValueError) as e:
             raise ConfigValidationError(f"{str(e)}") from e
 
 
@@ -90,3 +91,24 @@ def _scalar(data: dict, key: str):
     """Return data[key] unless it's a mapping (then it names a subcommand)."""
     value = data.get(key)
     return None if isinstance(value, dict) else value
+
+
+def _steps(steps) -> list[StepNode] | None:
+    """Read a command's steps list. A step may be a name or a mapping."""
+    if steps is None or isinstance(steps, dict):
+        return None
+    if not isinstance(steps, list):
+        raise ValueError("steps must be a list")
+    result = []
+    for step in steps:
+        if isinstance(step, str):
+            step = {"run": step}
+        if not isinstance(step, dict) or "run" not in step:
+            raise ValueError(f"Each step needs a 'run' key naming a command: {step!r}")
+        known = {key: value for key, value in step.items() if key in STEP_SECTIONS}
+        known["run"] = str(known["run"])
+        result.append(StepNode(
+            **known,
+            metadata={key: copy.deepcopy(value) for key, value in step.items()
+                      if key != "run"}))
+    return result
