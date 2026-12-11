@@ -21,6 +21,7 @@
 #* ******************************************************************************
 
 from dataclasses import dataclass, field
+from datetime import datetime
 
 from pydantic import BaseModel, Field, model_validator
 
@@ -66,10 +67,46 @@ class ParsedCommand:
     params: dict[str, str] = field(default_factory=dict)
     passthrough: list[str] = field(default_factory=list)
 
-# order=True means we can sort CompletedCommands numerically by their exit_code
+# order=True means we can sort CompletedCommands numerically by their exit_code.
+# Fields added after stderr are excluded from comparison so the ordering is
+# unchanged from earlier releases.
 @dataclass(order=True)
 class CompletedCommand:
-    """Information about a completed command."""
+    """Information about a completed command.
+
+    The first three fields keep their position, so positional construction
+    (``CompletedCommand(0, "out", "err")``) still works. Fields after them
+    are keyword fields with defaults.
+
+    Attributes:
+        exit_code: The command's exit code.
+        stdout: Everything the command wrote to stdout.
+        stderr: Everything the command wrote to stderr.
+        command: The final shell string that was run.
+        started_at: When the command started (timezone-aware, UTC).
+        duration_s: How long the command ran for, in seconds.
+        timed_out: True if yaml_runner stopped the command because it ran
+            too long.
+    """
     exit_code: int
     stdout: str
     stderr: str
+    command: str = field(default="", compare=False)
+    started_at: datetime | None = field(default=None, compare=False)
+    duration_s: float = field(default=0.0, compare=False)
+    timed_out: bool = field(default=False, compare=False)
+
+    def to_dict(self) -> dict:
+        """Return the result as a JSON-serialisable dictionary.
+
+        ``started_at`` is given as an ISO-8601 string, or None.
+        """
+        return {
+            "exit_code": self.exit_code,
+            "stdout": self.stdout,
+            "stderr": self.stderr,
+            "command": self.command,
+            "started_at": self.started_at.isoformat() if self.started_at else None,
+            "duration_s": self.duration_s,
+            "timed_out": self.timed_out,
+        }
