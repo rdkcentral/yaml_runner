@@ -70,7 +70,15 @@ class BaseConfigReader(ABC):
                 command = _normalize_command(data.get("command")),
                 arguments = data.get("args") or {},
                 passthrough = params.get("passthrough", False),
-                subcommands = subcommands or {}
+                subcommands = subcommands or {},
+                timeout = _scalar(data, "timeout"),
+                hang_after = _scalar(data, "hang_after")
             )
         except ValidationError as e:
             raise ConfigValidationError(f"{str(e)}") from e
+
+
+def _scalar(data: dict, key: str):
+    """Return data[key] unless it's a mapping (then it names a subcommand)."""
+    value = data.get(key)
+    return None if isinstance(value, dict) else value

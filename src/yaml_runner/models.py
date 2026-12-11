@@ -29,6 +29,11 @@ from pydantic import BaseModel, Field, model_validator
 COMMAND_SECTIONS = frozenset(
     {"description", "command", "args", "params"})
 
+# Fields a command can contain that hold a single value. A key with one of
+# these names whose value is a mapping is still read as a subcommand, so
+# existing hierarchical configs with a subcommand of that name keep working.
+SCALAR_SECTIONS = frozenset({"timeout", "hang_after"})
+
 class ArgumentNode(BaseModel):
     """Represents arguments for a command."""
     choices: list[str] | None = None
@@ -49,6 +54,8 @@ class CommandNode(BaseModel):
     arguments: dict[str, ArgumentNode] = Field(default_factory=dict)
     passthrough: bool = False
     subcommands: dict[str, "CommandNode"] = Field(default_factory=dict)
+    timeout: float | None = Field(default=None, gt=0)
+    hang_after: float | None = Field(default=None, gt=0)
 
     @model_validator(mode="after")
     def validate_model(self) -> "CommandNode":
@@ -62,10 +69,16 @@ class CommandNode(BaseModel):
 
 @dataclass
 class ParsedCommand:
-    """A list of commands and passed in parameters."""
+    """A list of commands and passed in parameters.
+
+    ``node`` is the CommandNode the arguments resolved to, and ``path`` the
+    names leading to it from the top of the config.
+    """
     commands: list[str]
     params: dict[str, str] = field(default_factory=dict)
     passthrough: list[str] = field(default_factory=list)
+    node: CommandNode | None = None
+    path: list[str] = field(default_factory=list)
 
 # order=True means we can sort CompletedCommands numerically by their exit_code.
 # Fields added after stderr are excluded from comparison so the ordering is
@@ -87,6 +100,9 @@ class CompletedCommand:
         duration_s: How long the command ran for, in seconds.
         timed_out: True if yaml_runner stopped the command because it ran
             too long.
+        timeout_reason: Why it was stopped: ``"timeout"`` when it ran past
+            its timeout, ``"hang"`` when it wrote no output for too long, or
+            None when it wasn't stopped.
     """
     exit_code: int
     stdout: str
@@ -95,6 +111,7 @@ class CompletedCommand:
     started_at: datetime | None = field(default=None, compare=False)
     duration_s: float = field(default=0.0, compare=False)
     timed_out: bool = field(default=False, compare=False)
+    timeout_reason: str | None = field(default=None, compare=False)
 
     def to_dict(self) -> dict:
         """Return the result as a JSON-serialisable dictionary.
@@ -109,4 +126,5 @@ class CompletedCommand:
             "started_at": self.started_at.isoformat() if self.started_at else None,
             "duration_s": self.duration_s,
             "timed_out": self.timed_out,
+            "timeout_reason": self.timeout_reason,
         }

@@ -62,6 +62,7 @@ class CompletedCommandTests(unittest.TestCase):
             "started_at": "2026-12-11T09:30:00+00:00",
             "duration_s": 0.5,
             "timed_out": False,
+            "timeout_reason": None,
         })
 
 
