@@ -58,6 +58,9 @@ If no valid `-c/--config` file is present in the current command line, completio
 Yaml Runner can also be used in scripts by importing the YamlRunner module.<br>
 See the [yaml_runner module reference](./docs/reference/yaml_runner.md) for more information about this.
 
+### Public interface (frozen at 2.4)
+From 2.4.0 the library interface is frozen: `YamlRunner` and its `execute`, `plan`, `run`, `resolve_env`, `env_exports`, `get_command` and `commands`; `CompletedCommand`; `CommandNode`, `StepNode` and `EnvLayer` with their `metadata`; the exceptions; and the stdout and stderr contract. Within major version 2, changes only add new optional arguments, fields and config keys. Any other change to this interface needs a new major version. The interface is defined in the [yaml_runner module reference](./docs/reference/yaml_runner.md).
+
 ## Documentation
 
 ### Quick Start
