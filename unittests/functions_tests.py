@@ -32,9 +32,12 @@ This module tests the functions feature added in issue #18:
 The tests rely on the configuration file 'examples/functions_config.yml'.
 """
 
+import os
 from os import path
 import subprocess
+import tempfile
 import unittest
+from unittest import mock
 import sys
 
 MY_PATH = path.abspath(__file__)
@@ -302,6 +305,105 @@ class FunctionsEngineTest(unittest.TestCase):
         # Undefined functions should remain as-is (not cause crash)
         self.assertIn('{{undefined_function}}', commands[0],
                      'Undefined function should remain in command')
+
+
+FUNCTIONS_CONFIG = {
+    'functions': {
+        'hello': {'description': 'Say hello', 'command': 'echo "Hello"'},
+    },
+    'test': {
+        'description': 'Uses a function',
+        'command': 'start && {{hello}} && end',
+    },
+}
+
+
+def _engines():
+    """Both engines, so every behaviour is checked under each."""
+    from yaml_runner.engines.hierarchical_engine import HierarchicalEngine
+    from yaml_runner.engines.simple_engine import SimpleEngine
+    return [SimpleEngine, HierarchicalEngine]
+
+
+def _config(**overrides) -> dict:
+    """A fresh copy of FUNCTIONS_CONFIG, so tests cannot share mutations."""
+    config = {
+        'functions': {name: dict(func)
+                      for name, func in FUNCTIONS_CONFIG['functions'].items()},
+        'test': dict(FUNCTIONS_CONFIG['test']),
+    }
+    config.update(overrides)
+    return config
+
+
+class FunctionsBothEnginesTest(unittest.TestCase):
+    """Function behaviour that must hold for the simple and
+    hierarchical engines alike."""
+
+    def test_substitution(self):
+        for engine_class in _engines():
+            with self.subTest(engine=engine_class.__name__):
+                engine = engine_class(config=_config())
+                self.assertEqual(engine.get_commands(['test']),
+                                 ['start && echo "Hello" && end'])
+
+    def test_function_is_not_a_command(self):
+        for engine_class in _engines():
+            with self.subTest(engine=engine_class.__name__):
+                engine = engine_class(config=_config())
+                with mock.patch('sys.stderr'), self.assertRaises(SystemExit):
+                    engine.get_commands(['hello'])
+
+    def test_functions_section_is_not_a_command(self):
+        for engine_class in _engines():
+            with self.subTest(engine=engine_class.__name__):
+                engine = engine_class(config=_config())
+                with mock.patch('sys.stderr'), self.assertRaises(SystemExit):
+                    engine.get_commands(['functions'])
+
+
+
+class FunctionsSimpleCLITest(CLITest):
+    """The functions section through the CLI in simple (non
+    hierarchical) mode."""
+
+    config_text = (
+        'functions:\n'
+        '  simple_echo:\n'
+        '    description: Echo a greeting\n'
+        '    command: echo "Hello from function"\n'
+        'test_simple:\n'
+        '  description: Uses a function\n'
+        '  command: "{{simple_echo}} && echo After"\n'
+    )
+
+    def setUp(self):
+        with tempfile.NamedTemporaryFile('w', suffix='.yml',
+                                         delete=False) as cfg:
+            cfg.write(self.config_text)
+        self.config_path = cfg.name
+        self.addCleanup(os.remove, cfg.name)
+
+    def _run(self, *args):
+        return subprocess.run([self.yaml_runner_script, '-c',
+                               self.config_path, *args],
+                              text=True,
+                              stdout=subprocess.PIPE,
+                              stderr=subprocess.STDOUT,
+                              check=False)
+
+    def test_functions_not_in_help(self):
+        help_dict = self._help_to_dict(self._run('--help').stdout)
+        positionals = help_dict.get('positionals', {}).keys()
+        self.assertIn('test_simple', positionals)
+        self.assertNotIn('simple_echo', positionals)
+        self.assertNotIn('functions', positionals)
+
+    def test_function_substituted(self):
+        result = self._run('test_simple')
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn('Hello from function', result.stdout)
+        self.assertIn('After', result.stdout)
 
 
 if __name__ == '__main__':

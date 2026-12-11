@@ -88,12 +88,15 @@ class BaseYamlRunnerEngine(ABC):
             self._arg_parser.error(f'unrecognized arguments: {" ".join(remaining)}')
         return parsed_args_dict
 
-    def _get_command_sections(self, parsed_config: dict) -> list[str]:
+    def _get_command_sections(self, parsed_config: dict, nested: bool=False) -> list[str]:
         """
         Recursive function to extract the command sections from a dictionary.
+        The top level 'functions' section is skipped, so functions are never
+        exposed as commands.
         
         Args:
         parsed_config (dict): Dictionary containing command configuration data.
+        nested (bool): True if the function is being called in a recursive loop.
         
         Returns:
         A list of dictionaries containing command sections from the parsed configuration. Each
@@ -101,12 +104,14 @@ class BaseYamlRunnerEngine(ABC):
         """
         command_dicts = []
         for key, value in parsed_config.items():
+            if key == 'functions' and not nested:
+                continue
             if isinstance(value,dict):
                 if value.get('command',None):
                     value.update({'name':key})
                     command_dicts.append(value)
                 else:
-                    command_dicts += self._get_command_sections(value)
+                    command_dicts += self._get_command_sections(value, nested=True)
         return command_dicts
 
     def _add_params_parser(self,parser: argparse.ArgumentParser, params:dict):
