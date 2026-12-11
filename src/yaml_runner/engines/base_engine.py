@@ -198,4 +198,5 @@ class BaseYamlRunnerEngine(ABC):
                 command_strings = [command_strings]
             return self._build_commands(command_strings,parsed_args)
         else:
-            return []
+            raise RuntimeError('No command was given, although it was required')
+

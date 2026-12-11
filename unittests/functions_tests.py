@@ -407,6 +407,14 @@ class FunctionsBothEnginesTest(unittest.TestCase):
                 with self.assertRaisesRegex(TypeError, 'functions'):
                     engine_class(config=_config(functions=['hello']))
 
+    def test_no_command_name_raises(self):
+        for engine_class in _engines():
+            with self.subTest(engine=engine_class.__name__):
+                engine = engine_class(config=_config())
+                with mock.patch.object(engine, '_process_arguments',
+                                       return_value={}):
+                    with self.assertRaises(RuntimeError):
+                        engine.get_commands([])
 
 
 class FunctionsSimpleCLITest(CLITest):
