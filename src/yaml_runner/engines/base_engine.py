@@ -25,13 +25,15 @@ from abc import ABC,abstractmethod
 import argparse
 import re
 
+FUNCTION_TEMPLATE = re.compile(r'\{\{(\w+)\}\}')
+
 class BaseYamlRunnerEngine(ABC):
 
     def __init__(self, config,
                  parser_class:type[argparse.ArgumentParser]=argparse.ArgumentParser,
                  program: str=''):
         self._config = {}
-        self._functions = {}
+        self._functions = None
         if config:
             self.config = config
         self._arg_parser = parser_class(prog=program)
@@ -44,8 +46,13 @@ class BaseYamlRunnerEngine(ABC):
     @config.setter
     def config(self,config: dict):
         if isinstance(config,dict):
+            functions = config.get('functions')
+            if functions is not None and not isinstance(functions, dict):
+                raise TypeError("Expected the 'functions' section as type: dict")
             self._config = config
-            self._functions = config.get('functions', {})
+            # None means the config has no functions section, so {{word}}
+            # text is left as written, as it was before functions existed.
+            self._functions = functions
         else:
             raise TypeError('Expected config as type: dict')
 
@@ -129,6 +136,39 @@ class BaseYamlRunnerEngine(ABC):
                                 nargs=argparse.REMAINDER,
                                 metavar='ARGUMENTS')
 
+    def _expand_functions(self, command: str) -> str:
+        """Replace each {{name}} in the command with the command of the
+        function of that name from the config's functions section.
+
+        Args:
+            command (str): Command string from the config section.
+
+        Raises:
+            ValueError: When a referenced function is not defined, is not a
+                        mapping, or has no non-empty string command.
+
+        Returns:
+            str: Command with every function reference replaced.
+        """
+        if self._functions is None:
+            return command
+
+        def substitute(match: re.Match) -> str:
+            name = match.group(1)
+            if name not in self._functions:
+                defined = ', '.join(sorted(self._functions)) or 'none'
+                raise ValueError(f"Unknown function '{{{{{name}}}}}' in command "
+                                 f"'{command}'. Defined functions: {defined}")
+            function = self._functions[name]
+            body = function.get('command') if isinstance(function, dict) else None
+            if not isinstance(body, str) or not body.strip():
+                raise ValueError(f"Function '{name}' must be a mapping with a "
+                                 "non-empty string 'command'")
+            # Strip the surrounding whitespace a YAML block scalar adds
+            return body.strip()
+
+        return FUNCTION_TEMPLATE.sub(substitute, command)
+
     def _build_commands(self, commands:list[str], cli_args: dict) -> list[str]:
         """Build the commands from the command string listed, substituting in
         the command line arguments where required.
@@ -140,18 +180,8 @@ class BaseYamlRunnerEngine(ABC):
         Returns:
             list[str]: List of command to be run with command line arguments substituted in.
         """
-        # First handle template substitution for functions
-        template_pattern = r'\{\{(\w+)\}\}'
-        for index, command in enumerate(commands):
-            matches = re.findall(template_pattern, command)
-            for func_name in matches:
-                if func_name in self._functions:
-                    func_command = self._functions[func_name].get('command', '')
-                    # Strip leading/trailing whitespace and normalize newlines for inline use
-                    func_command = func_command.strip()
-                    commands[index] = commands[index].replace(f'{{{{{func_name}}}}}', func_command)
-        
-        # Then handle passthrough arguments
+        commands = [self._expand_functions(command) for command in commands]
+        # Substitute passthrough arguments for $@
         if 'passthrough' in cli_args.keys():
             for index,command in enumerate(commands):
                 cli_arg_string = ' '.join(cli_args.get('passthrough',[]))

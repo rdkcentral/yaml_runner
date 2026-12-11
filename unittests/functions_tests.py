@@ -288,24 +288,6 @@ class FunctionsEngineTest(unittest.TestCase):
         self.assertEqual(commands[0].strip(), 'echo "test"',
                         'Multi-line function should be stripped of whitespace')
 
-    def test_undefined_function_handling(self):
-        """Test behavior when undefined function is referenced."""
-        from yaml_runner.engines.hierarchical_engine import HierarchicalEngine
-        
-        config = {
-            'functions': {},
-            'test': {
-                'command': '{{undefined_function}}'
-            }
-        }
-        
-        engine = HierarchicalEngine(config=config)
-        commands = engine.get_commands(['test'])
-        
-        # Undefined functions should remain as-is (not cause crash)
-        self.assertIn('{{undefined_function}}', commands[0],
-                     'Undefined function should remain in command')
-
 
 FUNCTIONS_CONFIG = {
     'functions': {
@@ -347,6 +329,22 @@ class FunctionsBothEnginesTest(unittest.TestCase):
                 self.assertEqual(engine.get_commands(['test']),
                                  ['start && echo "Hello" && end'])
 
+    def test_substitution_in_command_list(self):
+        for engine_class in _engines():
+            with self.subTest(engine=engine_class.__name__):
+                config = _config(test={'command': ['{{hello}}', 'echo done']})
+                engine = engine_class(config=config)
+                self.assertEqual(engine.get_commands(['test']),
+                                 ['echo "Hello"', 'echo done'])
+
+    def test_substitution_leaves_config_unchanged(self):
+        for engine_class in _engines():
+            with self.subTest(engine=engine_class.__name__):
+                config = _config(test={'command': ['{{hello}}']})
+                engine = engine_class(config=config)
+                engine.get_commands(['test'])
+                self.assertEqual(config['test']['command'], ['{{hello}}'])
+
     def test_function_is_not_a_command(self):
         for engine_class in _engines():
             with self.subTest(engine=engine_class.__name__):
@@ -360,6 +358,54 @@ class FunctionsBothEnginesTest(unittest.TestCase):
                 engine = engine_class(config=_config())
                 with mock.patch('sys.stderr'), self.assertRaises(SystemExit):
                     engine.get_commands(['functions'])
+
+    def test_unknown_function_is_an_error(self):
+        for engine_class in _engines():
+            with self.subTest(engine=engine_class.__name__):
+                config = _config(test={'command': '{{undefined_function}}'})
+                engine = engine_class(config=config)
+                with self.assertRaisesRegex(ValueError, 'undefined_function'):
+                    engine.get_commands(['test'])
+
+    def test_braces_left_alone_without_functions_section(self):
+        """A config with no functions section keeps any {{word}} text
+        as written, as it did before functions existed."""
+        for engine_class in _engines():
+            with self.subTest(engine=engine_class.__name__):
+                config = {'test': {'command': 'echo {{literal}}'}}
+                engine = engine_class(config=config)
+                self.assertEqual(engine.get_commands(['test']),
+                                 ['echo {{literal}}'])
+
+    def test_function_without_command_is_an_error(self):
+        for engine_class in _engines():
+            with self.subTest(engine=engine_class.__name__):
+                config = _config(functions={'hello': {'description': 'x'}})
+                engine = engine_class(config=config)
+                with self.assertRaisesRegex(ValueError, 'hello'):
+                    engine.get_commands(['test'])
+
+    def test_function_with_empty_command_is_an_error(self):
+        for engine_class in _engines():
+            with self.subTest(engine=engine_class.__name__):
+                config = _config(functions={'hello': {'command': '  '}})
+                engine = engine_class(config=config)
+                with self.assertRaisesRegex(ValueError, 'hello'):
+                    engine.get_commands(['test'])
+
+    def test_function_not_a_mapping_is_an_error(self):
+        for engine_class in _engines():
+            with self.subTest(engine=engine_class.__name__):
+                config = _config(functions={'hello': 'echo "Hello"'})
+                engine = engine_class(config=config)
+                with self.assertRaisesRegex(ValueError, 'hello'):
+                    engine.get_commands(['test'])
+
+    def test_functions_section_not_a_mapping_is_an_error(self):
+        for engine_class in _engines():
+            with self.subTest(engine=engine_class.__name__):
+                with self.assertRaisesRegex(TypeError, 'functions'):
+                    engine_class(config=_config(functions=['hello']))
 
 
 
