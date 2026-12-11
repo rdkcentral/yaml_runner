@@ -20,12 +20,13 @@
 # *
 #* ******************************************************************************
 
+import copy
 from abc import ABC, abstractmethod
 
 from pydantic import ValidationError
 
 from ..exceptions import ConfigValidationError
-from ..models import CommandNode
+from ..models import CommandNode, STRUCTURAL_SECTIONS
 
 class BaseConfigReader(ABC):
     """Takes a config in dictionary form and extracts into concrete models."""
@@ -63,6 +64,12 @@ class BaseConfigReader(ABC):
             return [command] if isinstance(command, str) else command
 
         params = data.get("params", {})
+        subcommands = subcommands or {}
+        metadata = {
+            key: copy.deepcopy(value)
+            for key, value in data.items()
+            if key not in STRUCTURAL_SECTIONS and key not in subcommands
+        }
 
         try:
             return CommandNode(
@@ -70,9 +77,10 @@ class BaseConfigReader(ABC):
                 command = _normalize_command(data.get("command")),
                 arguments = data.get("args") or {},
                 passthrough = params.get("passthrough", False),
-                subcommands = subcommands or {},
+                subcommands = subcommands,
                 timeout = _scalar(data, "timeout"),
-                hang_after = _scalar(data, "hang_after")
+                hang_after = _scalar(data, "hang_after"),
+                metadata = metadata
             )
         except ValidationError as e:
             raise ConfigValidationError(f"{str(e)}") from e

@@ -25,55 +25,28 @@ from ..exceptions import ConfigValidationError
 from ..models import CommandNode, COMMAND_SECTIONS, SCALAR_SECTIONS
 
 class HierarchicalConfigReader(BaseConfigReader):
-    """Takes a hierarchical config in dictionary form and extracts into concrete models."""
-    def get_commands(self) -> dict[str, CommandNode]:
-        stripped_config = self._strip_config(self.config)
+    """Takes a hierarchical config in dictionary form and extracts into concrete models.
 
+    Any mapping that is a command, or contains one at any depth, is a node.
+    A node's other keys are kept as its metadata.
+    """
+    def get_commands(self) -> dict[str, CommandNode]:
         commands: dict[str, CommandNode] = {}
-        for key, value in stripped_config.items():
-            commands[key] = self._build_command_node(value, key)
+        for key, value in self.config.items():
+            if self._is_node(value):
+                commands[key] = self._build_command_node(value, key)
         return commands
 
-    def _strip_config(self, config: dict) -> dict:
-        """
-        Recursively strip the dict down to trees that contain commands.
-
-        Args:
-            config (dict): Dictionary containing command configuration data.
-
-        Returns:
-            dict: Config dictionary containing only sections with commands.
-        """
-        result = {}
-
-        def _is_section(section, section_value):
-            return section in COMMAND_SECTIONS or (
-                section in SCALAR_SECTIONS and not isinstance(section_value, dict))
-
-        for key, value in config.items():
-            if not isinstance(value, dict):
-                continue
-
-            child = self._strip_config(value)
-
-            if "command" in value:
-                result[key] = {
-                    section: section_value
-                    for section, section_value in value.items()
-                    if _is_section(section, section_value)
-                }
-                result[key].update(child)
-
-            elif child:
-                result[key] = {
-                    section: section_value
-                    for section, section_value in value.items()
-                    if _is_section(section, section_value)
-                }
-
-                result[key].update(child)
-
-        return result
+    @classmethod
+    def _is_node(cls, value) -> bool:
+        """True if value is a command, or a group containing a command."""
+        if not isinstance(value, dict):
+            return False
+        if "command" in value:
+            return True
+        return any(cls._is_node(child)
+                   for key, child in value.items()
+                   if not _is_section(key, child))
 
     def _build_command_node(self, data: dict, path: str) -> CommandNode:
         """Build a command node and recursively build all subcommands.
@@ -89,18 +62,22 @@ class HierarchicalConfigReader(BaseConfigReader):
             raise ConfigValidationError(f"Error at path '{path}': {e}") from e
 
     def _extract_subcommands(self, data: dict, path: str) -> dict[str, CommandNode]:
-        """Extract any key not in the known command sections as a subcommand.
+        """Build every key that is a command, or contains one, as a subcommand.
 
         Returns a dictionary of subcommands and their CommandNode.
 
-        Raises ConfigValidationError if any key not in the known command sections
-        isn't a valid subcommand.
+        Raises ConfigValidationError if any subcommand is invalid.
         """
         subcommands = {}
         for key, value in data.items():
-            if key in COMMAND_SECTIONS or (
-                    key in SCALAR_SECTIONS and not isinstance(value, dict)):
+            if _is_section(key, value) or not self._is_node(value):
                 continue
 
             subcommands[key] = self._build_command_node(value, path + "." + key)
         return subcommands
+
+
+def _is_section(key: str, value) -> bool:
+    """True if key is one of a command's own fields rather than a subcommand."""
+    return key in COMMAND_SECTIONS or (
+        key in SCALAR_SECTIONS and not isinstance(value, dict))

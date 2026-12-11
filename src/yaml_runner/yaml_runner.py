@@ -34,9 +34,9 @@ except ImportError:
 
 from . import command_builder, command_runner
 from .config_readers import HierarchicalConfigReader, SimpleConfigReader
-from .exceptions import ConfigLoadError
+from .exceptions import ConfigLoadError, InvalidCommandError
 from .parser import ParserBuilder
-from .models import CompletedCommand, ParsedCommand
+from .models import CommandNode, CompletedCommand, ParsedCommand
 
 class YamlRunner():
     """YamlRunner class for executing commands from a YAML configuration file.
@@ -94,7 +94,44 @@ class YamlRunner():
         parser = self._parser_builder.build(commands)
 
         self._config_reader = reader
+        self._commands = commands
         self._parser = parser
+
+    @property
+    def commands(self) -> dict[str, CommandNode]:
+        """The command tree read from the config: top-level names to CommandNodes.
+
+        Each CommandNode carries its description, command, arguments,
+        subcommands and ``metadata`` (every extra key from the config).
+        """
+        return self._commands
+
+    def get_command(self, path: str | list[str]) -> CommandNode:
+        """Return the CommandNode for a command or group.
+
+        Args:
+            path: The command's names from the top of the config, either as a
+                list (``["run", "build"]``) or a dotted string (``"run.build"``).
+                A full argument list may be given: names are followed as far as
+                they match subcommands, and anything after them (positional
+                arguments, options, passthrough) is ignored.
+
+        Returns:
+            CommandNode: The deepest node the names lead to. Read extra keys
+                from its ``metadata``.
+
+        Raises:
+            InvalidCommandError: When the first name isn't a known command.
+        """
+        names = path.split(".") if isinstance(path, str) else list(path)
+        if not names or names[0] not in self._commands:
+            raise InvalidCommandError(f"Unknown command: '{'.'.join(names)}'")
+        node = self._commands[names[0]]
+        for name in names[1:]:
+            if name not in node.subcommands:
+                break
+            node = node.subcommands[name]
+        return node
 
     def _load_yaml(self, stream: TextIO):
         try:

@@ -22,6 +22,7 @@
 
 from dataclasses import dataclass, field
 from datetime import datetime
+from typing import Any
 
 from pydantic import BaseModel, Field, model_validator
 
@@ -33,6 +34,11 @@ COMMAND_SECTIONS = frozenset(
 # these names whose value is a mapping is still read as a subcommand, so
 # existing hierarchical configs with a subcommand of that name keep working.
 SCALAR_SECTIONS = frozenset({"timeout", "hang_after"})
+
+# Fields that define what a command runs. Every other key of a command
+# (description, timeout, inputs, safety, level and so on) is kept in
+# CommandNode.metadata.
+STRUCTURAL_SECTIONS = frozenset({"command", "args", "params"})
 
 class ArgumentNode(BaseModel):
     """Represents arguments for a command."""
@@ -48,6 +54,11 @@ class CommandNode(BaseModel):
 
     Groups can still contain options or flags which all subcommands can use but cannot
     contain positional arguments.
+
+    ``metadata`` holds every key of the node's config other than ``command``,
+    ``args``, ``params`` and its subcommands, exactly as written (for example
+    ``description``, ``timeout``, ``inputs``, ``safety``), so callers can read
+    keys yaml_runner itself doesn't use.
     """
     description: str | None = None
     command: list[str] | None = None
@@ -56,6 +67,7 @@ class CommandNode(BaseModel):
     subcommands: dict[str, "CommandNode"] = Field(default_factory=dict)
     timeout: float | None = Field(default=None, gt=0)
     hang_after: float | None = Field(default=None, gt=0)
+    metadata: dict[str, Any] = Field(default_factory=dict)
 
     @model_validator(mode="after")
     def validate_model(self) -> "CommandNode":
