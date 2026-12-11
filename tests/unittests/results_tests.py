@@ -63,6 +63,8 @@ class CompletedCommandTests(unittest.TestCase):
             "duration_s": 0.5,
             "timed_out": False,
             "timeout_reason": None,
+            "step": None,
+            "description": None,
         })
 
 

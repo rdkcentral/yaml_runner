@@ -53,7 +53,7 @@ class SimpleConfigReader(BaseConfigReader):
         commands: dict[str, CommandNode] = {}
         for key, value in parsed_config.items():
             if isinstance(value, dict):
-                if value.get('command'):
+                if value.get('command') or isinstance(value.get('steps'), list):
                     try:
                         new_commands = {
                             key: self._create_command_node(value)
