@@ -34,7 +34,8 @@ try:
 except ImportError:
     from yaml import SafeLoader
 
-from . import command_builder, command_runner
+from . import command_builder, command_runner, env as env_resolver
+from .config_readers.base_config_reader import env_layer
 from .config_readers import HierarchicalConfigReader, SimpleConfigReader
 from .exceptions import ConfigLoadError, ConfigValidationError, InvalidCommandError
 from .parser import ParserBuilder
@@ -55,7 +56,8 @@ class YamlRunner():
                  fail_fast=True,
                  parser_class:type[argparse.ArgumentParser]=argparse.ArgumentParser,
                  timeout: float | None = None,
-                 hang_after: float | None = None):
+                 hang_after: float | None = None,
+                 env_dir: str | None = None):
         """Initiate a YamlRunner object
 
         Args:
@@ -69,6 +71,9 @@ class YamlRunner():
                 when a command doesn't set its own. Defaults to None (no timeout).
             hang_after (float, Optional): Default hang check in seconds: stop a command
                 that writes no output for this long. Defaults to None (no check).
+            env_dir (str, Optional): Directory that relative ``env_file`` paths are
+                read from. Defaults to the config file's directory when the config
+                is given as a path or an open file, otherwise the current directory.
         """
         if hierarchical:
             self._config_reader_class = HierarchicalConfigReader
@@ -79,6 +84,7 @@ class YamlRunner():
         self._fail_fast = fail_fast
         self._timeout = timeout
         self._hang_after = hang_after
+        self._env_dir = env_dir
         self._parser_builder = ParserBuilder(parser_class, program)
         self.config = config
 
@@ -99,6 +105,8 @@ class YamlRunner():
         self._config_reader = reader
         self._commands = commands
         self._parser = parser
+        self._file_env = env_layer(config_dict)
+        self._base_dir = self._env_dir or _base_dir(config)
 
     @property
     def commands(self) -> dict[str, CommandNode]:
@@ -179,7 +187,8 @@ class YamlRunner():
             config: dict|io.IOBase|str = None,
             *,
             timeout: float | None = None,
-            hang_after: float | None = None) -> list[CompletedCommand]:
+            hang_after: float | None = None,
+            secrets: dict[str, str] | None = None) -> list[CompletedCommand]:
         """
         This function runs a script with specified configuration and arguments,
         processing command line arguments and executing commands.
@@ -192,6 +201,9 @@ class YamlRunner():
                 the command's ``timeout`` key and the YamlRunner default.
             hang_after (float, Optional): Hang check in seconds. Overrides the
                 command's ``hang_after`` key and the YamlRunner default.
+            secrets (dict, Optional): Variables put in every command's environment
+                last, over everything else. They're never returned by
+                resolve_env() and a command can't replace them with XTS-EXPORT.
 
         Returns:
             list[CompletedCommand]: Returns a list of information about each command
@@ -206,10 +218,37 @@ class YamlRunner():
             return [CompletedCommand(0, '', '')]
         else:
             planned = self._plan(args)
-            overrides = (timeout, hang_after)
+            state = _RunState(overrides=(timeout, hang_after), secrets=dict(secrets or {}))
             results: list[CompletedCommand] = []
-            self._run_planned(planned, overrides, results)
+            self._run_planned(planned, state, results)
             return results
+
+    def resolve_env(self, args: list[str]) -> dict[str, str | None]:
+        """Return the variables the config sets for a command, without running it.
+
+        The ``env`` and ``env_file`` of the config file, the command's groups
+        and the command itself are applied over the current environment, as
+        execute() would. Only the variables the config sets are returned
+        (None for one it unsets). Secrets and variables a step would export
+        at run time aren't included.
+
+        Args:
+            args (list): The arguments, as they would be passed to execute().
+
+        Returns:
+            dict: Variable names to their final values, in the order set.
+        """
+        planned = self._plan(args)
+        return env_resolver.apply_layers([layer for _, layer in planned.layers],
+                                         dict(os.environ), self._base_dir)
+
+    def env_exports(self, args: list[str]) -> str:
+        """Return resolve_env(args) as shell lines for ``eval "$(...)"``.
+
+        Each variable is an ``export KEY='value'`` line (``unset KEY`` for a
+        variable the config unsets).
+        """
+        return env_resolver.format_exports(self.resolve_env(args))
 
     def plan(self, args: list[str], config: dict|io.IOBase|str = None) -> list[str]:
         """Return the shell commands that :meth:`execute` would run, without running them.
@@ -237,17 +276,38 @@ class YamlRunner():
     def _plan(self, args: list[str]) -> "_Planned":
         """Parse the arguments and work out everything that would run."""
         parsed_command = self._parser.parse(args)
-        return self._plan_parsed(parsed_command, label=None, step=None, stack=())
+        return self._plan_parsed(parsed_command, label=None, step=None, stack=(),
+                                 outer_layers=[("file", self._file_env)])
+
+    def _env_chain(self, path: tuple) -> list[tuple]:
+        """The env layers of a command and the sections around it, outermost first."""
+        layers = []
+        for depth in range(1, len(path) + 1):
+            node = _lookup(self._commands, list(path[:depth]))
+            if node is None:
+                continue
+            for index, layer in enumerate(node.outer_env):
+                layers.append(((path[:depth], "outer", index), layer))
+            layers.append(((path[:depth], "own"), node.env_layer))
+        return layers
 
     def _plan_parsed(self,
                      parsed: ParsedCommand,
                      label: str | None,
                      step: StepNode | None,
-                     stack: tuple) -> "_Planned":
+                     stack: tuple,
+                     outer_layers: list[tuple]) -> "_Planned":
         node = parsed.node
         path = tuple(parsed.path)
+        applied = {key for key, _ in outer_layers}
+        layers = list(outer_layers) + [
+            (key, layer) for key, layer in self._env_chain(path) if key not in applied]
+        if step is not None:
+            layers.append(((path, "step", label), step.env_layer))
+        layers = [(key, layer) for key, layer in layers if not layer.is_empty()]
         planned = _Planned(label=label, step=step, node=node, parsed=parsed,
-                           commands=command_builder.build_commands(parsed))
+                           commands=command_builder.build_commands(parsed),
+                           layers=layers)
         if node is None or not node.steps:
             return planned
 
@@ -274,12 +334,13 @@ class YamlRunner():
                     f"Step '{child_step.label}' has invalid arguments: {child_step.args}") from e
             child_label = child_step.label if label is None else f"{label}/{child_step.label}"
             planned.children.append(
-                self._plan_parsed(child_parsed, child_label, child_step, stack + (path,)))
+                self._plan_parsed(child_parsed, child_label, child_step, stack + (path,),
+                                  outer_layers=layers))
         return planned
 
     def _run_planned(self,
                      planned: "_Planned",
-                     overrides: tuple,
+                     state: "_RunState",
                      results: list[CompletedCommand]) -> bool:
         """Run a planned command or parent command. Returns True if it succeeded."""
         node, step = planned.node, planned.step
@@ -293,20 +354,24 @@ class YamlRunner():
         if planned.children:
             ok = True
             for child in planned.children:
-                if not self._run_planned(child, overrides, results):
+                if not self._run_planned(child, state, results):
                     ok = False
                     if not child.step.continue_on_error:
                         return False
             return ok
 
-        timeout, hang_after = overrides
+        timeout, hang_after = state.overrides
         completed = command_runner.run_commands(
             planned.commands,
             self._fail_fast,
             timeout=_first_set(timeout, step and step.timeout,
                                node and node.timeout, self._timeout),
             hang_after=_first_set(hang_after, step and step.hang_after,
-                                  node and node.hang_after, self._hang_after))
+                                  node and node.hang_after, self._hang_after),
+            env=self._environment(planned, state),
+            protected=frozenset(state.secrets))
+        for result in completed:
+            state.exports.update(result.exports)
         if planned.label is not None:
             for result in completed:
                 result.step = planned.label
@@ -314,6 +379,22 @@ class YamlRunner():
                                       else node.description)
         results.extend(completed)
         return all(result.exit_code == 0 for result in completed)
+
+    def _environment(self, planned: "_Planned", state: "_RunState") -> dict[str, str] | None:
+        """The full environment for a planned command, or None to inherit ours.
+
+        Exported variables override the config's env for the commands after
+        the one that exported them; secrets go on last.
+        """
+        if not planned.layers and not state.exports and not state.secrets:
+            return None
+        variables = dict(os.environ)
+        variables.update(state.exports)
+        env_resolver.apply_layers([layer for _, layer in planned.layers],
+                                  variables, self._base_dir)
+        variables.update(state.exports)
+        variables.update(state.secrets)
+        return variables
 
     def run(
         self,
@@ -356,6 +437,7 @@ class _Planned:
     node: CommandNode | None
     parsed: ParsedCommand
     commands: list[str]
+    layers: list[tuple] = field(default_factory=list)
     children: list["_Planned"] = field(default_factory=list)
 
     def all_commands(self) -> list[str]:
@@ -363,6 +445,22 @@ class _Planned:
         if not self.children:
             return list(self.commands)
         return [command for child in self.children for command in child.all_commands()]
+
+
+@dataclass
+class _RunState:
+    """What carries from one command to the next during execute()."""
+    overrides: tuple
+    secrets: dict[str, str]
+    exports: dict[str, str] = field(default_factory=dict)
+
+
+def _base_dir(config) -> str | None:
+    """Directory env_file paths are relative to: the config file's, if known."""
+    name = config if isinstance(config, str) else getattr(config, "name", None)
+    if isinstance(name, str) and os.path.exists(name):
+        return os.path.dirname(os.path.abspath(name))
+    return None
 
 
 def _lookup(commands: dict[str, CommandNode], names: list[str]) -> CommandNode | None:
