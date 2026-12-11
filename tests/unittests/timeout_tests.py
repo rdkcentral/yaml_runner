@@ -136,7 +136,7 @@ class TimeoutConfigTests(unittest.TestCase):
         with patch("yaml_runner.yaml_runner.command_runner.run_commands") as run:
             run.return_value = []
             runner.execute(args, **kwargs)
-        return run.call_args.kwargs
+        return {key: run.call_args.kwargs[key] for key in ("timeout", "hang_after")}
 
     def test_command_keys_are_used(self):
         runner = YamlRunner(self.CONFIG)

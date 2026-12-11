@@ -33,7 +33,7 @@ COMMAND_SECTIONS = frozenset(
 # Fields a command can contain whose value is never a mapping. A key with one
 # of these names whose value is a mapping is still read as a subcommand, so
 # existing hierarchical configs with a subcommand of that name keep working.
-SCALAR_SECTIONS = frozenset({"timeout", "hang_after", "steps"})
+SCALAR_SECTIONS = frozenset({"timeout", "hang_after", "steps", "env_file"})
 
 # Fields that define what a command runs. Every other key of a command
 # (description, timeout, inputs, safety, level and so on) is kept in
@@ -42,12 +42,28 @@ STRUCTURAL_SECTIONS = frozenset({"command", "args", "params", "steps"})
 
 # Keys of a step that yaml_runner reads. Other keys are kept in its metadata.
 STEP_SECTIONS = frozenset(
-    {"run", "name", "description", "timeout", "hang_after", "continue_on_error", "args"})
+    {"run", "name", "description", "timeout", "hang_after", "continue_on_error", "args",
+     "env", "env_file"})
 
 class ArgumentNode(BaseModel):
     """Represents arguments for a command."""
     choices: list[str] | None = None
     description: str | None = None
+
+class EnvLayer(BaseModel):
+    """Environment set at one level: the config file, a group, a command or a step.
+
+    ``env_file`` entries are loaded first, then ``env`` is applied in order.
+    A value of None unsets the variable. ``${VAR}`` and ``${VAR:-default}``
+    expand against the variables set so far.
+    """
+    env: dict[str, str | None] = Field(default_factory=dict)
+    env_file: list[str] = Field(default_factory=list)
+
+    def is_empty(self) -> bool:
+        """True if this layer sets nothing."""
+        return not self.env and not self.env_file
+
 
 class StepNode(BaseModel):
     """One step of a parent command: it runs another command by name.
@@ -64,6 +80,7 @@ class StepNode(BaseModel):
         hang_after: Hang check in seconds for the step's shell commands.
         continue_on_error: Carry on with the next step if this one fails.
         args: Arguments for the command, as if given on the command line.
+        env_layer: The step's own ``env`` and ``env_file``.
         metadata: Any other keys of the step, as written.
     """
     run: str
@@ -73,6 +90,7 @@ class StepNode(BaseModel):
     hang_after: float | None = Field(default=None, gt=0)
     continue_on_error: bool = False
     args: list[str] = Field(default_factory=list)
+    env_layer: EnvLayer = Field(default_factory=EnvLayer)
     metadata: dict[str, Any] = Field(default_factory=dict)
 
     @property
@@ -105,6 +123,10 @@ class CommandNode(BaseModel):
 
     ``steps`` makes the node a parent command: instead of a ``command`` it
     runs other commands, by name, in order.
+
+    ``env_layer`` is the node's own ``env`` and ``env_file``. In simple mode,
+    ``outer_env`` holds the layers of the sections around the command (in
+    hierarchical mode those sections are nodes on the command's path).
     """
     description: str | None = None
     command: list[str] | None = None
@@ -115,6 +137,8 @@ class CommandNode(BaseModel):
     hang_after: float | None = Field(default=None, gt=0)
     metadata: dict[str, Any] = Field(default_factory=dict)
     steps: list[StepNode] | None = None
+    env_layer: EnvLayer = Field(default_factory=EnvLayer)
+    outer_env: list[EnvLayer] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def validate_model(self) -> "CommandNode":
@@ -176,6 +200,9 @@ class CompletedCommand:
         step: For a command run as a step of a parent command, the step's
             name (nested steps are joined with ``/``). None otherwise.
         description: The step's description, or its command's.
+        exports: Variables the command exported with ``XTS-EXPORT KEY=VALUE``
+            lines. They may be sensitive, so they're left out of to_dict()
+            and repr().
     """
     exit_code: int
     stdout: str
@@ -187,11 +214,13 @@ class CompletedCommand:
     timeout_reason: str | None = field(default=None, compare=False)
     step: str | None = field(default=None, compare=False)
     description: str | None = field(default=None, compare=False)
+    exports: dict[str, str] = field(default_factory=dict, compare=False, repr=False)
 
     def to_dict(self) -> dict:
         """Return the result as a JSON-serialisable dictionary.
 
-        ``started_at`` is given as an ISO-8601 string, or None.
+        ``started_at`` is given as an ISO-8601 string, or None. ``exports``
+        is left out, as it may hold sensitive values.
         """
         return {
             "exit_code": self.exit_code,

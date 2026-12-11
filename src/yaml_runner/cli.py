@@ -24,6 +24,7 @@
 import argparse
 import os
 import pathlib
+import sys
 
 import importlib_resources
 import yaml
@@ -64,8 +65,8 @@ def cli():
         if completion_env:
             raise SystemExit(0)
         else:
-            print(e)
-            parser.print_help()
+            print(e, file=sys.stderr)
+            parser.print_help(sys.stderr)
             raise SystemExit(2)
 
     if pathlib.Path(cli_args.config[0]).exists():
@@ -79,6 +80,7 @@ def cli():
             os.environ['COMP_WORDS'] = cwords.replace(cli_args.config[0], '')
         yr = YamlRunner(cfg,
                         program='yaml_runner',
+                        env_dir=os.path.dirname(os.path.abspath(cli_args.config[0])),
                         **yr_settings)
         completed_commands = yr.execute(yaml_args)
         raise SystemExit(max(completed_commands).exit_code)
@@ -110,7 +112,7 @@ def main():
     try:
         cli()
     except YamlRunnerError as e:
-        print(f"ERROR: {e}")
+        print(f"ERROR: {e}", file=sys.stderr)
         raise SystemExit(1)
 
 def install():

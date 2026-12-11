@@ -20,9 +20,9 @@
 # *
 #* ******************************************************************************
 
-from .base_config_reader import BaseConfigReader
+from .base_config_reader import BaseConfigReader, env_layer
 from ..exceptions import ConfigValidationError
-from ..models import CommandNode
+from ..models import CommandNode, EnvLayer
 
 class SimpleConfigReader(BaseConfigReader):
     """YamlRunner class for executing commands from a YAML configuration file.
@@ -39,7 +39,9 @@ class SimpleConfigReader(BaseConfigReader):
         commands = self._get_command_sections(self._config)
         return commands
 
-    def _get_command_sections(self, parsed_config: dict) -> dict[str, CommandNode]:
+    def _get_command_sections(self,
+                              parsed_config: dict,
+                              outer_env: list[EnvLayer] = None) -> dict[str, CommandNode]:
         """
         Recursive function to extract the command sections from a dictionary.
 
@@ -56,13 +58,16 @@ class SimpleConfigReader(BaseConfigReader):
                 if value.get('command') or isinstance(value.get('steps'), list):
                     try:
                         new_commands = {
-                            key: self._create_command_node(value)
+                            key: self._create_command_node(value, outer_env=outer_env)
                         }
                     except ConfigValidationError as e:
                         raise ConfigValidationError(
                             f"Config error with command {key}: {str(e)}") from e
                 else:
-                    new_commands = self._get_command_sections(value)
+                    layer = env_layer(value)
+                    new_commands = self._get_command_sections(
+                        value,
+                        (outer_env or []) + ([] if layer.is_empty() else [layer]))
 
                 duplicates = commands.keys() & new_commands.keys()
                 if duplicates:

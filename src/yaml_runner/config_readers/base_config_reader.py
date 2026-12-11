@@ -26,7 +26,7 @@ from abc import ABC, abstractmethod
 from pydantic import ValidationError
 
 from ..exceptions import ConfigValidationError
-from ..models import CommandNode, StepNode, STEP_SECTIONS, STRUCTURAL_SECTIONS
+from ..models import CommandNode, EnvLayer, StepNode, STEP_SECTIONS, STRUCTURAL_SECTIONS
 
 class BaseConfigReader(ABC):
     """Takes a config in dictionary form and extracts into concrete models."""
@@ -57,7 +57,10 @@ class BaseConfigReader(ABC):
         """
         pass
 
-    def _create_command_node(self, data: dict, subcommands: dict[str, CommandNode] = None):
+    def _create_command_node(self,
+                             data: dict,
+                             subcommands: dict[str, CommandNode] = None,
+                             outer_env: list[EnvLayer] = None):
         def _normalize_command(command: str | list[str] | None) -> list[str] | None:
             if command is None:
                 return None
@@ -81,7 +84,9 @@ class BaseConfigReader(ABC):
                 timeout = _scalar(data, "timeout"),
                 hang_after = _scalar(data, "hang_after"),
                 metadata = metadata,
-                steps = _steps(data.get("steps"))
+                steps = _steps(data.get("steps")),
+                env_layer = env_layer(data),
+                outer_env = outer_env or []
             )
         except (ValidationError, ValueError) as e:
             raise ConfigValidationError(f"{str(e)}") from e
@@ -105,10 +110,47 @@ def _steps(steps) -> list[StepNode] | None:
             step = {"run": step}
         if not isinstance(step, dict) or "run" not in step:
             raise ValueError(f"Each step needs a 'run' key naming a command: {step!r}")
-        known = {key: value for key, value in step.items() if key in STEP_SECTIONS}
+        known = {key: value for key, value in step.items()
+                 if key in STEP_SECTIONS and key not in ("env", "env_file")}
         known["run"] = str(known["run"])
+        known["env_layer"] = env_layer(step)
         result.append(StepNode(
             **known,
             metadata={key: copy.deepcopy(value) for key, value in step.items()
                       if key != "run"}))
     return result
+
+
+def is_env_map(value) -> bool:
+    """True if value is an ``env:`` mapping: names to plain values.
+
+    A mapping holding a command, or any nested mapping or list, isn't one, so
+    an existing group or subcommand named ``env`` keeps working.
+    """
+    return (isinstance(value, dict)
+            and "command" not in value and "steps" not in value
+            and all(value_ is None or isinstance(value_, (str, int, float, bool))
+                    for value_ in value.values()))
+
+
+def env_layer(data: dict) -> EnvLayer:
+    """Read the ``env`` and ``env_file`` keys of a config section."""
+    env = data.get("env")
+    env_file = data.get("env_file")
+    if isinstance(env_file, str):
+        env_file = [env_file]
+    if not (isinstance(env_file, list) and all(isinstance(f, str) for f in env_file)):
+        env_file = []
+    if not is_env_map(env):
+        env = {}
+    return EnvLayer(
+        env={str(key): _env_value(value) for key, value in env.items()},
+        env_file=env_file)
+
+
+def _env_value(value) -> str | None:
+    if value is None:
+        return None
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    return str(value)

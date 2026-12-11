@@ -32,11 +32,18 @@ SIGKILL after a short grace period. The result is then marked
 timeout or hang check, commands run exactly as in earlier releases, in
 yaml_runner's own process group, so terminal prompts and Ctrl-C behave as
 before.
+
+Clean pipes: stdin is passed through to the command, and stdout carries
+only the command's own output. ``XTS-PROGRESS`` and ``XTS-HEARTBEAT`` lines
+a command writes to stdout are moved to stderr. ``XTS-EXPORT KEY=VALUE``
+lines (on either stream) are captured into the result's ``exports`` and
+never echoed; later commands in the same list see the variable.
 """
 import codecs
 import io
 import locale
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -58,11 +65,20 @@ _READER_JOIN_S = 1.0
 TIMEOUT_REASON = "timeout"
 HANG_REASON = "hang"
 
+#: Lines starting with these words, written to stdout, are moved to stderr.
+DIVERTED_MARKERS = ("XTS-PROGRESS", "XTS-HEARTBEAT")
+#: A line ``XTS-EXPORT KEY=VALUE`` exports KEY to the commands after it.
+EXPORT_MARKER = "XTS-EXPORT"
+_MARKER_PREFIX = "XTS-"
+_ENV_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+
 
 def run_commands(commands: list[str],
                  fail_fast: bool,
                  timeout: float | None = None,
-                 hang_after: float | None = None) -> list[CompletedCommand]:
+                 hang_after: float | None = None,
+                 env: dict[str, str] | None = None,
+                 protected: frozenset[str] | set[str] = frozenset()) -> list[CompletedCommand]:
     """Run a list of shell commands in order and return their results.
 
     Args:
@@ -73,6 +89,9 @@ def run_commands(commands: list[str],
         hang_after: Optional hang check, in seconds. A command that writes
             no output for this long is stopped and marked timed out with
             the reason ``hang``.
+        env: The complete environment for the commands. None means inherit
+            yaml_runner's own environment, as before.
+        protected: Variable names a command may not export (secrets).
 
     Returns:
         A list of CompletedCommands, one for each command that ran.
@@ -80,7 +99,13 @@ def run_commands(commands: list[str],
     completed_commands = []
 
     for command in commands:
-        completed_command = _run_command(command, timeout=timeout, hang_after=hang_after)
+        completed_command = _run_command(command, timeout=timeout, hang_after=hang_after,
+                                         env=env)
+        for key in protected:
+            completed_command.exports.pop(key, None)
+        if completed_command.exports:
+            env = dict(os.environ if env is None else env)
+            env.update(completed_command.exports)
         completed_commands.append(completed_command)
         if fail_fast and completed_command.exit_code > 0:
             break
@@ -89,7 +114,8 @@ def run_commands(commands: list[str],
 
 def _run_command(command: str,
                  timeout: float | None = None,
-                 hang_after: float | None = None) -> CompletedCommand:
+                 hang_after: float | None = None,
+                 env: dict[str, str] | None = None) -> CompletedCommand:
     """Runs a command in the shell, captures both stdout and stderr,
     prints them in real-time, and returns them.
 
@@ -97,6 +123,7 @@ def _run_command(command: str,
         command: The shell string to run.
         timeout: Optional limit in seconds for the command.
         hang_after: Optional limit in seconds without any output.
+        env: Optional complete environment for the command.
 
     Returns:
         A CompletedCommand holding the exit code, the captured output, the
@@ -113,9 +140,10 @@ def _run_command(command: str,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         shell=True,
+        env=env,
         start_new_session=supervised
     ) as proc:
-        stdout_reader = _StreamReader(proc.stdout, sys.stdout, activity)
+        stdout_reader = _StreamReader(proc.stdout, sys.stdout, activity, divert=sys.stderr)
         stderr_reader = _StreamReader(proc.stderr, sys.stderr, activity)
         readers = (stdout_reader, stderr_reader)
         for reader in readers:
@@ -144,7 +172,8 @@ def _run_command(command: str,
                             started_at=started_at,
                             duration_s=time.monotonic() - start,
                             timed_out=reason is not None,
-                            timeout_reason=reason)
+                            timeout_reason=reason,
+                            exports={**stdout_reader.exports, **stderr_reader.exports})
 
 
 def _supervise(proc: subprocess.Popen,
@@ -209,17 +238,26 @@ class _StreamReader(threading.Thread):
 
     Output is read in chunks rather than lines, so output without a newline
     (a prompt, or a row of progress dots) is shown at once and counts as
-    activity for the hang check.
+    activity for the hang check. Only text that might start an ``XTS-``
+    marker line is held back until its line is complete.
     """
-    def __init__(self, stream: io.IOBase, output: io.TextIOBase, activity: _Activity):
+    def __init__(self,
+                 stream: io.IOBase,
+                 output: io.TextIOBase,
+                 activity: _Activity,
+                 divert: io.TextIOBase | None = None):
         super().__init__(daemon=True)
         # Read from a duplicate, so the descriptor stays ours even if a
         # stopped command left a process holding the pipe open after
         # Popen has closed its own copy.
         self._fd = os.dup(stream.fileno())
         self._output = output
+        self._divert = divert
         self._activity = activity
         self._chunks: list[str] = []
+        self._pending = ""
+        self._mid_line = False
+        self.exports: dict[str, str] = {}
         self._decoder = codecs.getincrementaldecoder(
             locale.getpreferredencoding(False))(errors="replace")
 
@@ -231,16 +269,64 @@ class _StreamReader(threading.Thread):
                 except OSError:
                     data = b""
                 final = data == b""
+                if data:
+                    self._activity.touch()
                 text = self._decoder.decode(data, final=final)
                 if text:
-                    self._activity.touch()
-                    self._chunks.append(text)
-                    self._output.write(text)
-                    self._output.flush()
+                    self._feed(text)
                 if final:
+                    if self._pending:
+                        self._line(self._pending)
+                        self._pending = ""
                     break
         finally:
             os.close(self._fd)
+
+    def _feed(self, text: str):
+        """Route text: whole marker lines are handled, everything else is echoed."""
+        while text:
+            if self._mid_line:
+                newline = text.find("\n")
+                if newline < 0:
+                    self._emit(text)
+                    return
+                self._emit(text[:newline + 1])
+                text = text[newline + 1:]
+                self._mid_line = False
+                continue
+            buffered = self._pending + text
+            self._pending = ""
+            newline = buffered.find("\n")
+            if newline >= 0:
+                self._line(buffered[:newline + 1])
+                text = buffered[newline + 1:]
+                continue
+            if buffered.startswith(_MARKER_PREFIX) or _MARKER_PREFIX.startswith(buffered):
+                self._pending = buffered
+                return
+            self._emit(buffered)
+            self._mid_line = True
+            return
+
+    def _line(self, line: str):
+        """Handle one whole line."""
+        content = line.rstrip("\r\n")
+        word, _, rest = content.partition(" ")
+        if word == EXPORT_MARKER:
+            key, sep, value = rest.partition("=")
+            if sep and _ENV_NAME.match(key):
+                self.exports[key] = value
+                return
+        if self._divert is not None and word in DIVERTED_MARKERS:
+            self._divert.write(line)
+            self._divert.flush()
+            return
+        self._emit(line)
+
+    def _emit(self, text: str):
+        self._chunks.append(text)
+        self._output.write(text)
+        self._output.flush()
 
     def text(self) -> str:
         """Everything captured so far."""
