@@ -147,9 +147,30 @@ class YamlRunner():
             print('\n'.join(completion))
             return [CompletedCommand(0, '', '')]
         else:
-            parsed_command = self._parser.parse(args)
-            built_commands = command_builder.build_commands(parsed_command)
+            built_commands = self.plan(args)
             return command_runner.run_commands(built_commands, self._fail_fast)
+
+    def plan(self, args: list[str], config: dict|io.IOBase|str = None) -> list[str]:
+        """Return the shell commands that :meth:`execute` would run, without running them.
+
+        The arguments are parsed and the commands built exactly as
+        :meth:`execute` does, so the result can be shown for a dry run.
+
+        Args:
+            args (list): The arguments, as they would be passed to execute().
+            config (dict|io.IOBase|str): Optional config to use instead of the
+                current one, as for execute().
+
+        Returns:
+            list[str]: The final shell strings, in the order they would run.
+
+        Raises:
+            InvalidCommandError: When the arguments don't name a valid command.
+        """
+        if config is not None:
+            self.config = config
+        parsed_command = self._parser.parse(args)
+        return command_builder.build_commands(parsed_command)
 
     def run(
         self,
