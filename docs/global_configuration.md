@@ -8,6 +8,11 @@ Below are the currently supported options of the global configuration of yaml_ru
 - [`hierarchical`](#example-of-hierarchical-command-behaviour): If true, nested keys are treated as subcommands, requiring full paths to execute them.
   - Default is false.
 
+- `timeout`: Seconds each shell line may run, for commands that don't set their own `timeout`. See [command definitions](./command_definitions.md#optional-keys).
+  - Default is no timeout.
+- `hang_after`: Seconds a shell line may go without output, for commands that don't set their own `hang_after`.
+  - Default is no hang check.
+
 ## Example of a global configuration section using default settings.
 ```yaml
 yaml_runner:
