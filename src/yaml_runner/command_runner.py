@@ -24,6 +24,8 @@ import io
 import subprocess
 import sys
 import threading
+import time
+from datetime import datetime, timezone
 
 from .models import CompletedCommand
 
@@ -51,10 +53,13 @@ def _run_command(command: str) -> CompletedCommand:
         command: A list containing the command and its arguments.
 
     Returns:
-        A tuple containing captured stdout (bytes) and stderr (bytes).
+        A CompletedCommand holding the exit code, the captured output, the
+        command string, when it started and how long it took.
     """
     stdout_result = []
     stderr_result = []
+    started_at = datetime.now(timezone.utc)
+    start = time.monotonic()
     with subprocess.Popen(
         command,
         stdout=subprocess.PIPE,
@@ -75,7 +80,10 @@ def _run_command(command: str) -> CompletedCommand:
         stdout_thread.join()
         stderr_thread.join()
 
-    return CompletedCommand(return_code, stdout_result[0], stderr_result[0])
+    return CompletedCommand(return_code, stdout_result[0], stderr_result[0],
+                            command=command,
+                            started_at=started_at,
+                            duration_s=time.monotonic() - start)
 
 def _read_stream(stream:io.IOBase, target:str, result_list:list):
     """Read data from a stream and writes it to either stdout or stderr whilst also
