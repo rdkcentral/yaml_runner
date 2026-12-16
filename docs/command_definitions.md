@@ -32,7 +32,7 @@ A parent command lists `steps`. Each step names another command and runs it; the
 | `description` | Shown in the step banner and results. Defaults to the command's description. |
 | `timeout`, `hang_after` | Limits for the step's shell lines, overriding the command's. |
 | `continue_on_error` | `true` to run the next step even if this one fails. |
-| `args` | Arguments for the command, as a list or a string, as if typed after its name. |
+| `args` | Arguments for the command, as a list or a string, as if typed after its name. A string is split by shell quoting rules, so `'"hello world"'` is one argument. |
 | `env`, `env_file` | Variables for this step only. |
 
 A step can name another parent command; nested step names are reported as `parent/child`. A step naming an unknown command, or steps that loop, are refused when the config loads.

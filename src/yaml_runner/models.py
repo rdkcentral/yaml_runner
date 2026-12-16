@@ -20,6 +20,7 @@
 # *
 #* ******************************************************************************
 
+import shlex
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
@@ -79,7 +80,8 @@ class StepNode(BaseModel):
         timeout: Timeout in seconds for each of the step's shell commands.
         hang_after: Hang check in seconds for the step's shell commands.
         continue_on_error: Carry on with the next step if this one fails.
-        args: Arguments for the command, as if given on the command line.
+        args: Arguments for the command, as if given on the command line. A
+            string is split with shell quoting rules (``shlex.split``).
         env_layer: The step's own ``env`` and ``env_file``.
         metadata: Any other keys of the step, as written.
     """
@@ -102,7 +104,10 @@ class StepNode(BaseModel):
     @classmethod
     def _args_as_strings(cls, value):
         if isinstance(value, str):
-            return value.split()
+            try:
+                return shlex.split(value)
+            except ValueError as e:
+                raise ValueError(f"Step args {value!r} can't be split: {e}") from e
         return [str(item) for item in value] if isinstance(value, list) else value
 
 

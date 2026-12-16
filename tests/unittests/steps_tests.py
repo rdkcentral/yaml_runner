@@ -133,6 +133,21 @@ class StepsTests(unittest.TestCase):
         self.assertEqual([r.step for r in results],
                          ["checks/lint", "checks/unit", "deploy"])
 
+    def test_string_args_follow_shell_quoting(self):
+        runner = YamlRunner({
+            "say": {"command": "echo '[{{word}}]'", "args": {"word": {}}},
+            "parent": {"steps": [{"run": "say", "args": '"hello world"'}]},
+        })
+
+        self.assertEqual(runner.plan(["parent"]), ["echo '[hello world]'"])
+
+    def test_string_args_with_unbalanced_quotes_are_rejected(self):
+        with self.assertRaisesRegex(ConfigValidationError, "can't be split"):
+            YamlRunner({
+                "say": {"command": "echo {{word}}", "args": {"word": {}}},
+                "parent": {"steps": [{"run": "say", "args": '"hello'}]},
+            })
+
 
 class StepsValidationTests(unittest.TestCase):
     def test_loop_is_detected(self):
