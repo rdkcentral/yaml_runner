@@ -30,7 +30,7 @@ from unittest.mock import patch
 
 from yaml_runner import command_runner
 from yaml_runner.env import expand, format_exports, load_env_file
-from yaml_runner.exceptions import ConfigLoadError
+from yaml_runner.exceptions import ConfigLoadError, ConfigValidationError
 from yaml_runner.yaml_runner import YamlRunner
 
 
@@ -229,6 +229,20 @@ class ResolveEnvTests(unittest.TestCase):
 
     def test_format_exports_empty(self):
         self.assertEqual(format_exports({}), "")
+
+    def test_env_key_that_is_not_a_name_is_rejected(self):
+        bad = "SAFE; printf KEY_EXECUTED; #"
+        for config in ({"run": {"command": "true", "env": {bad: "x"}}},
+                       {"env": {bad: "x"}, "run": {"command": "true"}},
+                       {"run": {"steps": [{"run": "leaf", "env": {bad: "x"}}]},
+                        "leaf": {"command": "true"}}):
+            with self.subTest(config=config):
+                with self.assertRaisesRegex(ConfigValidationError, "shell variable names"):
+                    YamlRunner(config)
+
+    def test_format_exports_refuses_a_key_that_is_not_a_name(self):
+        with self.assertRaisesRegex(ValueError, "Not a shell variable name"):
+            format_exports({"SAFE; printf KEY_EXECUTED; #": "x"})
 
 
 class CleanStdoutTests(unittest.TestCase):

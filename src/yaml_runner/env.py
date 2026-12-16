@@ -38,7 +38,8 @@ from .models import EnvLayer
 
 _REFERENCE = re.compile(
     r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-((?:[^{}]|\$\{[^{}]*\})*))?\}")
-_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+#: A shell variable name; env keys and env_file keys must match it.
+ENV_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 
 def expand(value: str, variables: dict[str, str]) -> str:
@@ -80,7 +81,7 @@ def load_env_file(path: str) -> list[tuple[str, str]]:
             line = line[len("export "):].lstrip()
         key, sep, value = line.partition("=")
         key = key.strip()
-        if not sep or not _NAME.match(key):
+        if not sep or not ENV_NAME.match(key):
             raise ConfigLoadError(f"{path}:{number}: expected KEY=VALUE, got {line!r}")
         value = value.strip()
         if len(value) >= 2 and value[0] == value[-1] and value[0] in "'\"":
@@ -123,9 +124,15 @@ def format_exports(variables: dict[str, str | None]) -> str:
     """Format variables as shell lines for ``eval "$(...)"``.
 
     Each variable becomes ``export KEY='value'``, or ``unset KEY`` for None.
+
+    Raises:
+        ValueError: When a key isn't a shell variable name, so it can't be
+            written into a line without being able to run commands.
     """
     lines = []
     for key, value in variables.items():
+        if not ENV_NAME.match(key):
+            raise ValueError(f"Not a shell variable name: {key!r}")
         if value is None:
             lines.append(f"unset {key}")
         else:

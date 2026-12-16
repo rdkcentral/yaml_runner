@@ -25,6 +25,7 @@ from abc import ABC, abstractmethod
 
 from pydantic import ValidationError
 
+from ..env import ENV_NAME
 from ..exceptions import ConfigValidationError
 from ..models import CommandNode, EnvLayer, StepNode, STEP_SECTIONS, STRUCTURAL_SECTIONS
 
@@ -143,6 +144,12 @@ def env_layer(data: dict) -> EnvLayer:
         env_file = []
     if not is_env_map(env):
         env = {}
+    bad = [str(key) for key in env if not ENV_NAME.match(str(key))]
+    if bad:
+        # The keys end up in shell lines (env_exports), so anything but a
+        # plain variable name could run commands when they're evaluated.
+        raise ConfigValidationError(
+            f"env keys must be shell variable names: {', '.join(map(repr, bad))}")
     return EnvLayer(
         env={str(key): _env_value(value) for key, value in env.items()},
         env_file=env_file)
