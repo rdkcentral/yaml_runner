@@ -92,7 +92,8 @@ def load_env_file(path: str) -> list[tuple[str, str]]:
 
 def apply_layers(layers: list[EnvLayer],
                  variables: dict[str, str],
-                 base_dir: str | None) -> dict[str, str | None]:
+                 base_dir: str | None,
+                 pinned: frozenset[str] | set[str] = frozenset()) -> dict[str, str | None]:
     """Apply layers to variables (changed in place).
 
     Args:
@@ -100,6 +101,8 @@ def apply_layers(layers: list[EnvLayer],
         variables: The variables to start from; updated as layers apply.
         base_dir: Directory relative env_file paths are read from. None
             means the current directory.
+        pinned: Variables the layers may not set or unset (exported ones).
+            Their current values are used when other values are expanded.
 
     Returns:
         The variables the layers set, with their final values (None for a
@@ -110,8 +113,11 @@ def apply_layers(layers: list[EnvLayer],
         for env_file in layer.env_file:
             path = os.path.join(base_dir or os.getcwd(), os.path.expanduser(env_file))
             for key, value in load_env_file(path):
-                variables[key] = changed[key] = expand(value, variables)
+                if key not in pinned:
+                    variables[key] = changed[key] = expand(value, variables)
         for key, value in layer.env.items():
+            if key in pinned:
+                continue
             if value is None:
                 variables.pop(key, None)
                 changed[key] = None

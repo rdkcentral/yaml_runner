@@ -163,6 +163,17 @@ class ExportTests(unittest.TestCase):
         self.assertEqual(build.exports, {"BUILD_DIR": "/tmp/out 1"})
         self.assertEqual(use.stdout, "using /tmp/out 1\n")
 
+    def test_exported_value_is_used_when_later_env_expands(self):
+        runner = YamlRunner({
+            "build": {"command": "echo XTS-EXPORT BUILD_DIR=/tmp/new"},
+            "use": {"command": "echo $BUILD_DIR $IMAGE",
+                    "env": {"BUILD_DIR": "/default", "IMAGE": "${BUILD_DIR}/image.bin"}},
+            "release": {"steps": ["build", "use"]},
+        })
+        _, use = runner.execute(["release"])
+
+        self.assertEqual(use.stdout, "/tmp/new /tmp/new/image.bin\n")
+
     def test_export_reaches_the_next_command_in_a_list(self):
         first, second = YamlRunner(self.CONFIG).execute(["listed"])
 

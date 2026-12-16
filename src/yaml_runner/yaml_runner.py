@@ -391,9 +391,11 @@ class YamlRunner():
             return None
         variables = dict(os.environ)
         variables.update(state.exports)
+        # Exported values stay fixed while the layers apply, so values that
+        # refer to them expand against the exported value.
         env_resolver.apply_layers([layer for _, layer in planned.layers],
-                                  variables, self._base_dir)
-        variables.update(state.exports)
+                                  variables, self._base_dir,
+                                  pinned=frozenset(state.exports))
         variables.update(state.secrets)
         return variables
 

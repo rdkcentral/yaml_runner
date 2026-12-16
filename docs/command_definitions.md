@@ -47,7 +47,7 @@ Run a parent with `--from-step <name>` to resume from that step, or `--only-step
 - `env_file` lines are `KEY=VALUE`; blank lines, `#` comments and a leading `export` are allowed, and one pair of quotes around the value is removed. Relative paths are read from the config file's directory.
 - For a step, the parent's variables apply first, then the named command's groups and its own, then the step's.
 
-A command passes a variable to the commands and steps after it by printing a line `XTS-EXPORT KEY=VALUE`, on stdout or stderr. The line is never echoed. An exported variable overrides the config's `env` for every command after it.
+A command passes a variable to the commands and steps after it by printing a line `XTS-EXPORT KEY=VALUE`, on stdout or stderr. The line is never echoed. An exported variable overrides the config's `env` for every command after it, including where another `env` value refers to it with `${KEY}`.
 
 ## Output and pipes
 stdin is passed through to the command, and stdout carries only the command's own output, so one yaml_runner can be piped into another. Lines a command writes to stdout starting `XTS-PROGRESS` or `XTS-HEARTBEAT` are moved to stderr. Step banners, timeout notices and yaml_runner's errors also go to stderr.
