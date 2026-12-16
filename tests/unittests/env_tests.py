@@ -25,6 +25,7 @@ import io
 import os
 import subprocess
 import tempfile
+import threading
 import unittest
 from unittest.mock import patch
 
@@ -262,6 +263,26 @@ class CleanStdoutTests(unittest.TestCase):
             [result] = command_runner.run_commands(["printf 'Password: '"], True)
 
         self.assertEqual(result.stdout, "Password: ")
+
+    def test_partial_line_that_is_not_a_marker_is_shown_at_once(self):
+        # A prompt that starts like a marker but isn't one must show while
+        # the command is still waiting; the start of a real marker is held.
+        script = ("printf 'XTS-DEVICE password: '; sleep 1; printf '\\nXTS-PROGRESS'; "
+                  "sleep 1; echo ' 10%'")
+        out, err = io.StringIO(), io.StringIO()
+        seen = []
+        timers = [threading.Timer(delay, lambda: seen.append(out.getvalue()))
+                  for delay in (0.5, 1.5)]
+        with patch("sys.stdout", out), patch("sys.stderr", err):
+            for timer in timers:
+                timer.start()
+            command_runner.run_commands([script], True)
+            for timer in timers:
+                timer.join()
+
+        self.assertEqual(seen, ["XTS-DEVICE password: ", "XTS-DEVICE password: \n"])
+        self.assertEqual(out.getvalue(), "XTS-DEVICE password: \n")
+        self.assertEqual(err.getvalue(), "XTS-PROGRESS 10%\n")
 
 
 if __name__ == "__main__":

@@ -69,7 +69,6 @@ HANG_REASON = "hang"
 DIVERTED_MARKERS = ("XTS-PROGRESS", "XTS-HEARTBEAT")
 #: A line ``XTS-EXPORT KEY=VALUE`` exports KEY to the commands after it.
 EXPORT_MARKER = "XTS-EXPORT"
-_MARKER_PREFIX = "XTS-"
 _ENV_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 
@@ -238,8 +237,9 @@ class _StreamReader(threading.Thread):
 
     Output is read in chunks rather than lines, so output without a newline
     (a prompt, or a row of progress dots) is shown at once and counts as
-    activity for the hang check. Only text that might start an ``XTS-``
-    marker line is held back until its line is complete.
+    activity for the hang check. Only text that might still start a
+    marker line this stream handles is held back until its line is
+    complete.
     """
     def __init__(self,
                  stream: io.IOBase,
@@ -301,12 +301,27 @@ class _StreamReader(threading.Thread):
                 self._line(buffered[:newline + 1])
                 text = buffered[newline + 1:]
                 continue
-            if buffered.startswith(_MARKER_PREFIX) or _MARKER_PREFIX.startswith(buffered):
+            if self._may_be_marker(buffered):
                 self._pending = buffered
                 return
             self._emit(buffered)
             self._mid_line = True
             return
+
+    def _may_be_marker(self, text: str) -> bool:
+        """True if text, the start of a line, could still become a marker line.
+
+        Only the markers this stream handles count, and only while text is
+        a prefix of one, or the marker followed by a space. Anything else
+        (``XTS-DEVICE password: ``) is shown at once.
+        """
+        markers = (EXPORT_MARKER,) + (DIVERTED_MARKERS if self._divert is not None else ())
+        for marker in markers:
+            if marker.startswith(text):
+                return True
+            if text.startswith(marker) and text[len(marker)] == " ":
+                return True
+        return False
 
     def _line(self, line: str):
         """Handle one whole line."""
