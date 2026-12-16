@@ -296,7 +296,8 @@ class YamlRunner():
                      label: str | None,
                      step: StepNode | None,
                      stack: tuple,
-                     outer_layers: list[tuple]) -> "_Planned":
+                     outer_layers: list[tuple],
+                     enclosing: tuple = ()) -> "_Planned":
         node = parsed.node
         path = tuple(parsed.path)
         applied = {key for key, _ in outer_layers}
@@ -307,7 +308,7 @@ class YamlRunner():
         layers = [(key, layer) for key, layer in layers if not layer.is_empty()]
         planned = _Planned(label=label, step=step, node=node, parsed=parsed,
                            commands=command_builder.build_commands(parsed),
-                           layers=layers)
+                           layers=layers, enclosing=enclosing)
         if node is None or not node.steps:
             return planned
 
@@ -335,7 +336,8 @@ class YamlRunner():
             child_label = child_step.label if label is None else f"{label}/{child_step.label}"
             planned.children.append(
                 self._plan_parsed(child_parsed, child_label, child_step, stack + (path,),
-                                  outer_layers=layers))
+                                  outer_layers=layers,
+                                  enclosing=enclosing + ((step, node),)))
         return planned
 
     def _run_planned(self,
@@ -364,10 +366,9 @@ class YamlRunner():
         completed = command_runner.run_commands(
             planned.commands,
             self._fail_fast,
-            timeout=_first_set(timeout, step and step.timeout,
-                               node and node.timeout, self._timeout),
-            hang_after=_first_set(hang_after, step and step.hang_after,
-                                  node and node.hang_after, self._hang_after),
+            timeout=_first_set(timeout, *planned.limits("timeout"), self._timeout),
+            hang_after=_first_set(hang_after, *planned.limits("hang_after"),
+                                  self._hang_after),
             env=self._environment(planned, state),
             protected=frozenset(state.secrets))
         for result in completed:
@@ -439,6 +440,19 @@ class _Planned:
     commands: list[str]
     layers: list[tuple] = field(default_factory=list)
     children: list["_Planned"] = field(default_factory=list)
+    #: (step, node) of each parent command around this one, outermost first.
+    enclosing: tuple = ()
+
+    def limits(self, name: str) -> list:
+        """A limit (``timeout`` or ``hang_after``) from every level, nearest first.
+
+        Steps come first, this one then those around it, because a step's
+        limits cover everything it runs; then this command's own value and
+        those of the parent commands around it.
+        """
+        steps = [self.step] + [step for step, _ in reversed(self.enclosing)]
+        nodes = [self.node] + [node for _, node in reversed(self.enclosing)]
+        return [getattr(item, name) for item in steps + nodes if item is not None]
 
     def all_commands(self) -> list[str]:
         """Every shell command, in the order it would run."""

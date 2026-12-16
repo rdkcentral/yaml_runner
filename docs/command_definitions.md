@@ -30,7 +30,7 @@ A parent command lists `steps`. Each step names another command and runs it; the
 | `run` | Required. The command to run, as a dotted path (`build`, `test.core`). It's looked up beside the parent first, then from the top of the config. A step can be written as just the name: `- build`. |
 | `name` | The step's name in results and for `--from-step`/`--only-step`. Defaults to `run`. Names are unique within a parent. |
 | `description` | Shown in the step banner and results. Defaults to the command's description. |
-| `timeout`, `hang_after` | Limits for the step's shell lines, overriding the command's. |
+| `timeout`, `hang_after` | Limits for every shell line the step runs, including those under a parent command it names. They override the limits of the commands it runs; a nearer step's override an outer step's. A parent command's own `timeout` and `hang_after` apply to its steps' commands that set none. |
 | `continue_on_error` | `true` to run the next step even if this one fails. |
 | `args` | Arguments for the command, as a list or a string, as if typed after its name. A string is split by shell quoting rules, so `'"hello world"'` is one argument. |
 | `env`, `env_file` | Variables for this step only. |

@@ -22,6 +22,7 @@
 #* ******************************************************************************
 """Tests for steps: parent commands that run named commands (yaml_runner #25)."""
 import unittest
+from unittest.mock import patch
 
 from yaml_runner.exceptions import ConfigValidationError, InvalidCommandError
 from yaml_runner.yaml_runner import YamlRunner
@@ -132,6 +133,38 @@ class StepsTests(unittest.TestCase):
 
         self.assertEqual([r.step for r in results],
                          ["checks/lint", "checks/unit", "deploy"])
+
+    def test_step_running_a_parent_passes_its_limits_down(self):
+        runner = YamlRunner({
+            "slow": {"command": "sleep 5"},
+            "checks": {"steps": ["slow"]},
+            "parent": {"steps": [{"run": "checks", "hang_after": 0.3}]},
+        })
+        [result] = runner.execute(["parent"])
+
+        self.assertEqual((result.step, result.timed_out, result.timeout_reason),
+                         ("checks/slow", True, "hang"))
+
+    def test_limits_nearest_step_then_commands_then_default(self):
+        runner = YamlRunner({
+            "lint": {"command": "true", "timeout": 600},
+            "unit": {"command": "true"},
+            "after": {"command": "true"},
+            "checks": {"steps": ["lint", {"run": "unit", "timeout": 7}], "hang_after": 30},
+            "all": {"steps": [{"run": "checks", "timeout": 5}, "after"]},
+        }, timeout=99, hang_after=88)
+
+        def limits(**kwargs):
+            with patch("yaml_runner.yaml_runner.command_runner.run_commands") as run:
+                run.return_value = []
+                runner.execute(["all"], **kwargs)
+            return [(call.kwargs["timeout"], call.kwargs["hang_after"])
+                    for call in run.call_args_list]
+
+        # lint: the enclosing step's 5 beats lint's own 600; checks' own
+        # hang_after reaches both its steps; after is outside that branch.
+        self.assertEqual(limits(), [(5, 30), (7, 30), (99, 88)])
+        self.assertEqual(limits(timeout=2, hang_after=1), [(2, 1)] * 3)
 
     def test_string_args_follow_shell_quoting(self):
         runner = YamlRunner({
