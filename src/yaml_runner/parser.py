@@ -59,6 +59,10 @@ class Parser:
             raise InvalidCommandError(
                 "Provided args don't correspond to any known command.")
         passthrough_allowed = data.pop("passthrough_allowed")
+        node = data.pop("_yr_node", None)
+        path = data.pop("_yr_path", [])
+        from_step = data.pop("_yr_from_step", None)
+        only_step = data.pop("_yr_only_step", None)
 
         if passthrough and not passthrough_allowed:
             raise InvalidCommandError(
@@ -67,7 +71,11 @@ class Parser:
         return ParsedCommand(
             commands=commands,
             params=data,
-            passthrough=passthrough
+            passthrough=passthrough,
+            node=node,
+            path=list(path),
+            from_step=from_step,
+            only_step=only_step
         )
 
     def get_completion(self, completion_shell: str):
@@ -98,6 +106,7 @@ class ParserBuilder:
         self,
         subparser: argparse._SubParsersAction,
         command_nodes: dict[str, CommandNode],
+        path: tuple[str, ...] = (),
     ):
         """Recursively build parser for commands and nested subcommands."""
         for name, command_node in command_nodes.items():
@@ -108,8 +117,11 @@ class ParserBuilder:
                 exit_on_error=False
             )
 
-            if command_node.command:
+            if command_node.command or command_node.steps:
                 self._add_command(cmd_parser, command_node)
+                cmd_parser.set_defaults(_yr_node=command_node, _yr_path=path + (name,))
+                if command_node.steps:
+                    self._add_step_options(cmd_parser, command_node)
                 self._add_arguments(cmd_parser, command_node.arguments)
                 self._setup_passthrough(cmd_parser, command_node.passthrough)
 
@@ -118,6 +130,7 @@ class ParserBuilder:
                 self._build_recursive(
                     cmd_subparser,
                     command_node.subcommands,
+                    path + (name,),
                 )
 
     def _add_command(
@@ -126,7 +139,22 @@ class ParserBuilder:
         command_node: CommandNode
     ):
         """Attach command behavior to a parser."""
-        cmd_parser.set_defaults(command=command_node.command)
+        cmd_parser.set_defaults(command=command_node.command or [])
+
+    def _add_step_options(
+        self,
+        cmd_parser: argparse.ArgumentParser,
+        command_node: CommandNode
+    ):
+        """Add --from-step and --only-step to a parent command."""
+        labels = [step.label for step in command_node.steps]
+        group = cmd_parser.add_mutually_exclusive_group()
+        group.add_argument("--from-step", dest="_yr_from_step", choices=labels,
+                           metavar="STEP",
+                           help="Resume: run from this step onwards. "
+                                f"Steps: {', '.join(labels)}")
+        group.add_argument("--only-step", dest="_yr_only_step", choices=labels,
+                           metavar="STEP", help="Run only this step.")
 
     def _add_arguments(
         self,
