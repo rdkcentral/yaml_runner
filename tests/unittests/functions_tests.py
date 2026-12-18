@@ -139,6 +139,14 @@ class FunctionsReaderTests(unittest.TestCase):
                     with self.assertRaises(ConfigValidationError):
                         reader(config).get_commands()
 
+    def test_commands_that_are_not_text_are_rejected_not_expanded(self):
+        for command in (42, [42], {"echo unexpected": "value"}, ["{{greet}}", 7]):
+            for reader in READERS:
+                with self.subTest(command=command, reader=reader.__name__):
+                    config = {"functions": FUNCTIONS, "run": {"command": command}}
+                    with self.assertRaises(ConfigValidationError):
+                        reader(config).get_commands()
+
     def test_error_names_the_command_path(self):
         config = {"functions": FUNCTIONS,
                   "group": {"child": {"command": "{{missing}}"}}}
