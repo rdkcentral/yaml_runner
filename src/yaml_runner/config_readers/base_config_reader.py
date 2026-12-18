@@ -22,12 +22,18 @@
 
 import copy
 from abc import ABC, abstractmethod
+import re
 
 from pydantic import ValidationError
 
 from ..env import ENV_NAME
 from ..exceptions import ConfigValidationError
 from ..models import CommandNode, EnvLayer, StepNode, STEP_SECTIONS, STRUCTURAL_SECTIONS
+
+#: Matches a {{name}} reference: a function or one of the command's arguments.
+REFERENCE = re.compile(r"\{\{(\w+)\}\}")
+#: Top-level section holding reusable command snippets, never commands.
+FUNCTIONS_SECTION = "functions"
 
 class BaseConfigReader(ABC):
     """Takes a config in dictionary form and extracts into concrete models."""
@@ -42,9 +48,89 @@ class BaseConfigReader(ABC):
     @config.setter
     def config(self, config: dict):
         if isinstance(config, dict):
+            self._functions = self._read_functions(config.get(FUNCTIONS_SECTION))
             self._config = config
         else:
             raise ConfigValidationError(f'Expected config as type dict. Got type {type(config)}')
+
+    def _command_sections(self) -> dict:
+        """The config without its top-level functions section, which holds
+        snippets for commands to use and is never a command itself."""
+        return {key: value for key, value in self._config.items()
+                if key != FUNCTIONS_SECTION}
+
+    @staticmethod
+    def _read_functions(functions) -> dict[str, str] | None:
+        """Check the functions section and return {name: command}.
+
+        Returns None when the config has no functions section, so {{name}}
+        references are left for the command's arguments, as before.
+
+        Raises ConfigValidationError if the section is not a mapping of
+        names to mappings with a non-empty string command.
+        """
+        if functions is None:
+            return None
+        if not isinstance(functions, dict):
+            raise ConfigValidationError(
+                f"The '{FUNCTIONS_SECTION}' section must be a mapping of "
+                f"name: {{command: ...}}. Got type {type(functions).__name__}")
+        result = {}
+        for name, function in functions.items():
+            if not isinstance(name, str) or not re.fullmatch(r"\w+", name):
+                raise ConfigValidationError(
+                    f"Function name {name!r} must use only letters, digits and _")
+            body = function.get("command") if isinstance(function, dict) else None
+            if not isinstance(body, str) or not body.strip():
+                raise ConfigValidationError(
+                    f"Function '{name}' must be a mapping with a non-empty "
+                    "string 'command'")
+            # A YAML block scalar adds a trailing newline; drop it so the
+            # function can sit inside a longer command.
+            result[name] = body.strip()
+        return result
+
+    def _expand_functions(self, commands: list[str] | None,
+                          arguments: dict) -> list[str] | None:
+        """Replace each {{name}} naming a function with that function's command.
+
+        Every other {{name}} must name one of the command's arguments, which
+        are filled in when the command runs. A function's command may use the
+        command's arguments but not other functions.
+
+        Raises ConfigValidationError for an unknown name, a name that is both
+        a function and an argument, or a function that uses another function.
+        """
+        if self._functions is None or commands is None:
+            return commands
+        clash = sorted(set(arguments) & set(self._functions))
+        if clash:
+            raise ConfigValidationError(
+                f"{', '.join(clash)} is both a function and an argument of this "
+                "command; rename one of them")
+        defined = ', '.join(sorted(self._functions)) or 'none'
+
+        def check_argument(name: str, where: str):
+            if name not in arguments:
+                raise ConfigValidationError(
+                    f"Unknown reference '{{{{{name}}}}}' in {where}: it is "
+                    f"neither a function ({defined}) nor an argument of the command")
+
+        def substitute(match: re.Match) -> str:
+            name = match.group(1)
+            if name not in self._functions:
+                check_argument(name, f"command {match.string!r}")
+                return match.group(0)
+            body = self._functions[name]
+            for inner in REFERENCE.findall(body):
+                if inner in self._functions:
+                    raise ConfigValidationError(
+                        f"Function '{name}' uses function '{inner}': functions "
+                        "cannot use other functions")
+                check_argument(inner, f"function '{name}'")
+            return body
+
+        return [REFERENCE.sub(substitute, command) for command in commands]
 
     @abstractmethod
     def get_commands(self) -> dict[str, CommandNode]:
@@ -76,7 +162,7 @@ class BaseConfigReader(ABC):
         }
 
         try:
-            return CommandNode(
+            node = CommandNode(
                 description = data.get("description"),
                 command = _normalize_command(data.get("command")),
                 arguments = data.get("args") or {},
@@ -91,6 +177,9 @@ class BaseConfigReader(ABC):
             )
         except (ValidationError, ValueError) as e:
             raise ConfigValidationError(f"{str(e)}") from e
+        # Expand functions only in commands the model has checked are text.
+        return node.model_copy(update={
+            "command": self._expand_functions(node.command, node.arguments)})
 
 
 def _scalar(data: dict, key: str):

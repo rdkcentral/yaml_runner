@@ -53,7 +53,8 @@ A command passes a variable to the commands and steps after it by printing a lin
 stdin is passed through to the command, and stdout carries only the command's own output, so one yaml_runner can be piped into another. Lines a command writes to stdout starting `XTS-PROGRESS` or `XTS-HEARTBEAT` are moved to stderr. Step banners, timeout notices and yaml_runner's errors also go to stderr.
 
 ## Ignored Sections
-Sections in the config without a command key are ignored, except for the [Global configuration section](./global_configuration.md)
+Sections in the config without a command key are ignored, except for the [Global configuration section](./global_configuration.md).
+The top-level `functions` section is never treated as commands: it holds snippets that commands use as `{{name}}` (see [Functions](./functions.md)).
 
 ## Examples of Command Definitions
 All of these examples can be tested by pasting the yaml snippet into a file called `example_config.yml` and then running the command shown.

@@ -36,7 +36,7 @@ class SimpleConfigReader(BaseConfigReader):
     """
 
     def get_commands(self) -> dict[str, CommandNode]:
-        commands = self._get_command_sections(self._config)
+        commands = self._get_command_sections(self._command_sections())
         return commands
 
     def _get_command_sections(self,

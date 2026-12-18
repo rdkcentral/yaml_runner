@@ -1,0 +1,63 @@
+#** *****************************************************************************
+# *
+# * If not stated otherwise in this file or this component's LICENSE file the
+# * following copyright and licenses apply:
+# *
+# * Copyright 2026 RDK Management
+# *
+# * Licensed under the Apache License, Version 2.0 (the "License");
+# * you may not use this file except in compliance with the License.
+# * You may obtain a copy of the License at
+# *
+# *
+# http://www.apache.org/licenses/LICENSE-2.0
+# *
+# * Unless required by applicable law or agreed to in writing, software
+# * distributed under the License is distributed on an "AS IS" BASIS,
+# * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# * See the License for the specific language governing permissions and
+# * limitations under the License.
+# *
+#* ******************************************************************************
+
+# The functions section holds reusable command snippets. They are never
+# commands themselves: a command uses one by writing {{name}}, which is
+# replaced by the function's command when the config is loaded.
+functions:
+  greet:
+    description: Print a greeting.
+    command: echo "hello from a function"
+  pretty_json:
+    description: Indent the JSON read from stdin.
+    command: |
+      python3 -c "import sys, json; print(json.dumps(json.load(sys.stdin), indent=2))"
+  shout:
+    description: A function can use the arguments of the command that uses it.
+    command: echo "{{word}}!"
+
+yaml_runner:
+  hierarchical: true
+
+run:
+  description: "Run a command that uses functions."
+  # yaml_runner -c functions_config.yml run greet
+  greet:
+    description: Use a function on its own.
+    command: "{{greet}}"
+  # yaml_runner -c functions_config.yml run inline
+  inline:
+    description: Use a function inside a longer command.
+    command: >-
+      echo "before" && {{greet}} && echo "after"
+  # yaml_runner -c functions_config.yml run pipeline
+  pipeline:
+    description: Use a function in a pipeline.
+    command: >-
+      echo '{"status": "ok"}' | {{pretty_json}}
+  # yaml_runner -c functions_config.yml run shout hello
+  shout:
+    description: Use a function that takes the command's argument.
+    command: "{{shout}}"
+    args:
+      word:
+        description: The word to shout.

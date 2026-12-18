@@ -32,7 +32,7 @@ class HierarchicalConfigReader(BaseConfigReader):
     """
     def get_commands(self) -> dict[str, CommandNode]:
         commands: dict[str, CommandNode] = {}
-        for key, value in self.config.items():
+        for key, value in self._command_sections().items():
             if self._is_node(value):
                 commands[key] = self._build_command_node(value, key)
         return commands

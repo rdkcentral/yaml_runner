@@ -74,10 +74,12 @@ Example configs that are runnable with yaml_runner are available below:
 * [Simple commands config](./examples/simple_config.yml)
 * [Hierarchical commands config](./examples/hierarchical_config.yml)
 * [Fail fast commands config](./examples/fail_fast_config.yml)
+* [Functions config](./examples/functions_config.yml)
 
 ### Reference
 * [Command Definitions](./docs/command_definitions.md)
 * [Global Configuration](./docs/global_configuration.md)
+* [Functions](./docs/functions.md)
 
 ## Contributing
 
