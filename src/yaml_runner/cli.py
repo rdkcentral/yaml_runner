@@ -71,7 +71,10 @@ def cli():
 
     if pathlib.Path(cli_args.config[0]).exists():
         with open(cli_args.config[0], 'r', encoding='utf-8') as cfg_file:
-            cfg = yaml.load(cfg_file, SafeLoader)
+            try:
+                cfg = yaml.load(cfg_file, SafeLoader)
+            except yaml.YAMLError as e:
+                raise ConfigLoadError(f"Failed to parse YAML config: {e}") from e
         if cfg is None:
             raise ConfigLoadError(f'File {cli_args.config[0]} is empty.')
         yr_config = cfg.pop('yaml_runner', {})
@@ -118,8 +121,6 @@ def main():
 def install():
     if os.getenv('SHELL') == '/bin/bash':
         user_home = pathlib.Path().home()
-        my_path = pathlib.Path(__file__)
-        my_dir = my_path.parent
         os.makedirs(user_home.joinpath('.bash_completion.d'), exist_ok=True)
         with importlib_resources.open_text(yaml_runner,'data/yaml_runner_bash_completion.sh', encoding='utf-8') as in_file, \
              open(user_home.joinpath('.bash_completion.d/yaml_runner_bash_completion'),'w') as out_file:
@@ -132,8 +133,7 @@ def install():
             raise FileNotFoundError('No bash rc file found to append completion source line to.')
 
 def _append_to_rcfile(rcfile:pathlib.Path):
-    user_home = rcfile.parent
-    source_line = f'# YAML_RUNNER COMPLETION\nsource "$HOME/.bash_completion.d/yaml_runner_bash_completion"\n'
+    source_line = '# YAML_RUNNER COMPLETION\nsource "$HOME/.bash_completion.d/yaml_runner_bash_completion"\n'
     if rcfile.exists():
         with open(rcfile, 'r', encoding='utf-8') as rcfile_read:
             if source_line not in rcfile_read.read():

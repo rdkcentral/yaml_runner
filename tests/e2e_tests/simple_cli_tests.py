@@ -69,6 +69,7 @@ The tests verify the behavior of the script in the following scenarios:
 
 from os import path
 import subprocess
+import tempfile
 import unittest
 
 from cli_test_base import CLITest
@@ -299,6 +300,21 @@ class SimpleCLITest(CLITest):
         self.assertNotIn('echo 4',
                          result.stdout,
                          'Test the last command in the list did not run.')
+
+    def test_9_invalid_yaml_reports_an_error(self):
+        """Test that a config that is not valid YAML gives an error, not a traceback."""
+        with tempfile.NamedTemporaryFile('w', suffix='.yml') as bad_config:
+            bad_config.write('run:\n  command: echo {"a": 1}\n')
+            bad_config.flush()
+            result = subprocess.run(['yaml_runner', '--config', bad_config.name, 'run'],
+                                    text=True,
+                                    stdout=subprocess.PIPE,
+                                    stderr=subprocess.STDOUT,
+                                    check=False)
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertTrue(result.stdout.startswith('ERROR: Failed to parse YAML config'),
+                        result.stdout)
+        self.assertNotIn('Traceback', result.stdout)
 
 if __name__ == '__main__':
     unittest.main()
