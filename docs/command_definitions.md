@@ -7,7 +7,7 @@ The value of the command key is expected to be a string or a list of commands to
 Optionally the below keys can be included to a command section:
 - **description**: The value of this key will be shown as the help message for the command when `--help` is used with yaml runner.
 - **params**: This section allows parameters to be defined for the command.
-  - **passthrough**: If true, then all arguments following the yaml_runner command will be substituted into the command string/s in place of the `$@`.
+  - **passthrough**: If true, all arguments following the yaml_runner command are given to each shell command as its positional parameters, as a shell script receives them: use `"$@"` for all of them, `$1` for the first, `$#` for how many. Quoting is kept (`"b c"` stays one argument), and nothing in an argument is run as shell code. With no arguments, `"$@"` gives nothing at all. The command yaml_runner reports or plans starts with a `set -- <arguments>` line that does this.
     > *This is currently the only parameter supported. An example for it can be found [here](#command-with-passthrough-arguments).*
 
 - **timeout**: Seconds each shell line may run. When it expires, the line's whole process group is sent SIGTERM, then SIGKILL 2 seconds later; the result is marked timed out with exit code 124. An example is [here](#command-with-a-timeout-and-hang-check).
@@ -91,6 +91,15 @@ Example Usage:<br>
 
 Expected Outcome:<br>
 `Hello Test User!` is printed in the console.
+
+Each argument is a separate shell argument, so `"$@"` keeps quoting and `$#` counts them:
+```yaml
+count_args:
+  command: printf '<%s>' "$@"; echo " ($# arguments)"
+  params:
+    passthrough: true
+```
+`yaml_runner -c example_config.yml count_args a "b c"` prints `<a><b c> (2 arguments)`.
 
 ### List Commands
 ```yaml

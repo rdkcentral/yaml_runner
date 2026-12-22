@@ -97,7 +97,7 @@ class TestYamlRunner(unittest.TestCase):
 
         commands, _ = run_commands.call_args.args
 
-        self.assertEqual(commands, ["echo foo bar"])
+        self.assertEqual(commands, ["set -- foo bar\necho $@"])
 
     @patch("yaml_runner.yaml_runner.command_runner.run_commands")
     def test_setting_config_changes_available_commands(self, run_commands):
