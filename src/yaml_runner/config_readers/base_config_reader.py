@@ -35,6 +35,11 @@ REFERENCE = re.compile(r"\{\{(\w+)\}\}")
 #: Top-level section holding reusable command snippets, never commands.
 FUNCTIONS_SECTION = "functions"
 
+def _reference_name(argument: str) -> str:
+    """The {{name}} an argument fills in: argparse's name for it."""
+    return argument.lstrip("-").replace("-", "_")
+
+
 class BaseConfigReader(ABC):
     """Takes a config in dictionary form and extracts into concrete models."""
     def __init__(self, config: dict):
@@ -103,7 +108,9 @@ class BaseConfigReader(ABC):
         """
         if self._functions is None or commands is None:
             return commands
-        clash = sorted(set(arguments) & set(self._functions))
+        # An option is filled in under its argparse name: --dry-run gives {{dry_run}}.
+        arguments = {_reference_name(name) for name in arguments}
+        clash = sorted(arguments & set(self._functions))
         if clash:
             raise ConfigValidationError(
                 f"{', '.join(clash)} is both a function and an argument of this "

@@ -155,6 +155,20 @@ class FunctionsReaderTests(unittest.TestCase):
 
 
 class FunctionsRunTests(unittest.TestCase):
+    def test_option_arguments_are_referred_to_by_their_name(self):
+        """args: {'--name': {}} supplies {{name}}, with functions too (#34)."""
+        config = {"functions": {"hello": {"command": "echo hello {{name}}"}},
+                  "run": {"command": "{{hello}}; echo {{name}} {{dry_run}}",
+                          "args": {"--name": {}, "--dry-run": {}}}}
+        [result] = YamlRunner(config).execute(["run", "--name", "B", "--dry-run", "y"])
+        self.assertEqual(result.stdout, "hello B\nB y\n")
+
+    def test_an_option_and_a_function_with_one_name_are_rejected(self):
+        config = {"functions": {"name": {"command": "echo f"}},
+                  "run": {"command": "{{name}}", "args": {"--name": {}}}}
+        with self.assertRaises(ConfigValidationError):
+            YamlRunner(config)
+
     def test_function_runs_with_arguments_and_passthrough(self):
         config = {"functions": {"say": {"command": "echo {{name}}"}},
                   "run": {"command": "{{say}} $@", "args": {"name": {}},

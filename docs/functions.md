@@ -19,7 +19,7 @@ status:
 - Each function is a mapping with a non-empty string `command`; `description` is optional.
 - Names use only letters, digits and `_`.
 - Surrounding whitespace is removed from a function's command, so a `|` block scalar can sit inside a longer command.
-- `{{name}}` also fills in a command's `args` when the command runs. A function's command may use the `args` of the command that uses it, but not other functions.
+- `{{name}}` also fills in a command's `args` when the command runs. A function's command may use the `args` of the command that uses it, but not other functions. An option is used by its argparse name: `--name` is `{{name}}`, `--dry-run` is `{{dry_run}}`.
 - yaml_runner refuses to load the config, naming the command, when:
   - a `{{name}}` is neither a function nor one of the command's `args`;
   - a name is both a function and one of the command's `args`;
