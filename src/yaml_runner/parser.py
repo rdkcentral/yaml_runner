@@ -59,6 +59,8 @@ class Parser:
             raise InvalidCommandError(
                 "Provided args don't correspond to any known command.")
         passthrough_allowed = data.pop("passthrough_allowed")
+        # Unknown options before the arguments come first, then the rest of the line.
+        passthrough = passthrough + data.pop(_REMAINDER, [])
         node = data.pop("_yr_node", None)
         path = data.pop("_yr_path", [])
         from_step = data.pop("_yr_from_step", None)
@@ -81,6 +83,10 @@ class Parser:
     def get_completion(self, completion_shell: str):
         os.environ['_ARGPARSE_COMPLETE'] = completion_shell
         return argparse_completion.get_completion(self._parser)
+
+#: Destination of a passthrough command's remaining arguments.
+_REMAINDER = "_yr_passthrough"
+
 
 class ParserBuilder:
     """Constructs an argparse-based parser from a command tree."""
@@ -123,7 +129,8 @@ class ParserBuilder:
                 if command_node.steps:
                     self._add_step_options(cmd_parser, command_node)
                 self._add_arguments(cmd_parser, command_node.arguments)
-                self._setup_passthrough(cmd_parser, command_node.passthrough)
+                self._setup_passthrough(cmd_parser, command_node.passthrough,
+                                        remainder=not command_node.subcommands)
 
             if command_node.subcommands:
                 cmd_subparser = cmd_parser.add_subparsers()
@@ -171,14 +178,22 @@ class ParserBuilder:
     def _setup_passthrough(
             self,
             cmd_parser: argparse.ArgumentParser,
-            passthrough: bool
+            passthrough: bool,
+            remainder: bool = True
     ):
         """Setup passthrough behaviour for a parser.
 
-        Adds metadata to tell Parser() to use argparses builtin remainder args.
+        Adds metadata to tell Parser() whether extra arguments are allowed.
+        Once the passthrough arguments start, the rest of the line belongs to
+        the command, options such as ``--help`` included, so they're taken by
+        an ``argparse.REMAINDER`` positional (as in 2.2). A command with
+        subcommands doesn't get one, as it would take the subcommand's name.
         Adds a note to the end of the help message to tell the user passthrough is enabled.
         """
         cmd_parser.set_defaults(passthrough_allowed=passthrough)
+        if passthrough and remainder:
+            cmd_parser.add_argument(_REMAINDER, nargs=argparse.REMAINDER,
+                                    help=argparse.SUPPRESS)
         if passthrough:
             cmd_parser.epilog = (
                "PASSTHROUGH ENABLED: Any additional arguments are passed through to the "

@@ -341,5 +341,23 @@ class SimpleCLITest(CLITest):
             self.assertEqual(result.stdout, f'<a><b c><;touch {marker}> n=3\n')
             self.assertFalse(path.exists(marker), 'Test shell text in an argument is not run')
 
+    def test_11_help_after_passthrough_arguments_is_passed_through(self):
+        """Test that --help after a passthrough command's arguments goes to the
+        command, as in 2.2 (#38), while --help straight after it shows help."""
+        with tempfile.TemporaryDirectory() as folder:
+            config = path.join(folder, 'config.yml')
+            with open(config, 'w', encoding='utf-8') as stream:
+                stream.write('say:\n'
+                             '  command: echo "$@"\n'
+                             '  params:\n'
+                             '    passthrough: true\n')
+            result = subprocess.run(['yaml_runner', '--config', config, 'say', 'hi', '--help'],
+                                    text=True, stdout=subprocess.PIPE, check=False)
+            self.assertEqual(result.returncode, 0, 'Test the exit code is zero')
+            self.assertEqual(result.stdout, 'hi --help\n')
+            result = subprocess.run(['yaml_runner', '--config', config, 'say', '--help'],
+                                    text=True, stdout=subprocess.PIPE, check=False)
+            self.assertIn('PASSTHROUGH ENABLED', result.stdout)
+
 if __name__ == '__main__':
     unittest.main()
