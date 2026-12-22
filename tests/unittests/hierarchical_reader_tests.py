@@ -95,5 +95,17 @@ class HierarchicalConfigReaderTests(unittest.TestCase):
             "Group description"
         )
 
+
+class SameNameInTwoGroupsTests(unittest.TestCase):
+    """A command runs by its full path, not its last name (#30)."""
+    def test_each_group_runs_its_own_command(self):
+        from yaml_runner import YamlRunner
+        config = {"setup": {"host": {"command": "echo SETUP-HOST"}},
+                  "test": {"host": {"command": "echo TEST-HOST"}}}
+        runner = YamlRunner(config, hierarchical=True)
+        [test] = runner.execute(["test", "host"])
+        [setup] = runner.execute(["setup", "host"])
+        self.assertEqual((test.stdout, setup.stdout), ("TEST-HOST\n", "SETUP-HOST\n"))
+
 if __name__ == "__main__":
     unittest.main()
