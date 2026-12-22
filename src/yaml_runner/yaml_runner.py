@@ -363,16 +363,23 @@ class YamlRunner():
             return ok
 
         timeout, hang_after = state.overrides
-        completed = command_runner.run_commands(
-            planned.commands,
-            self._fail_fast,
-            timeout=_first_set(timeout, *planned.limits("timeout"), self._timeout),
-            hang_after=_first_set(hang_after, *planned.limits("hang_after"),
-                                  self._hang_after),
-            env=self._environment(planned, state),
-            protected=frozenset(state.secrets))
-        for result in completed:
-            state.exports.update(result.exports)
+        completed = []
+        # One command at a time, so the env layers expand again against what
+        # each command exported for the ones after it.
+        for command in planned.commands:
+            ran = command_runner.run_commands(
+                [command],
+                self._fail_fast,
+                timeout=_first_set(timeout, *planned.limits("timeout"), self._timeout),
+                hang_after=_first_set(hang_after, *planned.limits("hang_after"),
+                                      self._hang_after),
+                env=self._environment(planned, state),
+                protected=frozenset(state.secrets))
+            for result in ran:
+                state.exports.update(result.exports)
+            completed.extend(ran)
+            if self._fail_fast and any(result.exit_code > 0 for result in ran):
+                break
         if planned.label is not None:
             for result in completed:
                 result.step = planned.label
