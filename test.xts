@@ -1,6 +1,10 @@
 description: yaml_runner tests
 test:
   description: Run yaml_runner's test suites
+  # $@ stays unquoted while xts runs yaml_runner 2.2, which pastes the
+  # arguments in as text: there "$@" with no arguments becomes "", and
+  # pytest then runs every test in the folder (#31). Quote it once xts
+  # pins a yaml_runner with the #31 fix (rdkcentral/xts_core#81).
   core:
     description: "L1-L3: config readers, parser, command builder, runner, env, steps, timeouts, plan"
     level: L1-L3

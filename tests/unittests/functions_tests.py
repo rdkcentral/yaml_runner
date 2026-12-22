@@ -163,6 +163,13 @@ class FunctionsRunTests(unittest.TestCase):
         [result] = YamlRunner(config).execute(["run", "--name", "B", "--dry-run", "y"])
         self.assertEqual(result.stdout, "hello B\nB y\n")
 
+    def test_a_hyphenated_positional_keeps_its_name(self):
+        """argparse keeps a positional's hyphens: 'dry-run' doesn't clash with dry_run."""
+        config = {"functions": {"dry_run": {"command": "echo dry"}},
+                  "run": {"command": "{{dry_run}}", "args": {"dry-run": {}}}}
+        [result] = YamlRunner(config).execute(["run", "x"])
+        self.assertEqual(result.stdout, "dry\n")
+
     def test_an_option_and_a_function_with_one_name_are_rejected(self):
         config = {"functions": {"name": {"command": "echo f"}},
                   "run": {"command": "{{name}}", "args": {"--name": {}}}}

@@ -36,7 +36,13 @@ REFERENCE = re.compile(r"\{\{(\w+)\}\}")
 FUNCTIONS_SECTION = "functions"
 
 def _reference_name(argument: str) -> str:
-    """The {{name}} an argument fills in: argparse's name for it."""
+    """The {{name}} an argument fills in: argparse's name for it.
+
+    An option's dashes become underscores (--dry-run is dry_run); a
+    positional keeps its name as written.
+    """
+    if not argument.startswith("-"):
+        return argument
     return argument.lstrip("-").replace("-", "_")
 
 
