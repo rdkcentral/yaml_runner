@@ -117,6 +117,8 @@ class Parser:
         if not count:
             return None
         head = args[:len(args) - len(rest)]
+        if "--" in head:
+            return None  # after "--" every word is an argument, as given
         return head[:-1] + rest[:count] + head[-1:] + rest[count:]
 
     def get_completion(self, completion_shell: str):

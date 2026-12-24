@@ -210,6 +210,13 @@ class ParserTests(unittest.TestCase):
         self.assertEqual(result.params["name"], "Alice")
         self.assertEqual(result.passthrough, ["extra", "--name", "Bob", "--help"])
 
+    def test_options_after_a_double_dash_are_passed_through(self):
+        result = self._mode_and_name().parse(["run", "--", "build", "--name", "Alice"])
+
+        self.assertEqual(result.params["mode"], "build")
+        self.assertIsNone(result.params["name"])
+        self.assertEqual(result.passthrough, ["--name", "Alice"])
+
     def test_help_straight_after_the_arguments_shows_help(self):
         with redirect_stdout(io.StringIO()) as output, self.assertRaises(SystemExit):
             self._mode_and_name().parse(["run", "build", "--help"])
