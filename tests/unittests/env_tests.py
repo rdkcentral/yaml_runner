@@ -212,6 +212,13 @@ class SecretTests(unittest.TestCase):
         self.assertEqual(show.exports, {})
         self.assertEqual(after.stdout, "after=s3cret\n")
 
+    def test_a_secret_of_none_is_unset_whatever_env_sets(self):
+        show, after = YamlRunner(self.CONFIG).execute(["both"], secrets={"TOKEN": None})
+
+        self.assertEqual(show.stdout, "token=\n")
+        self.assertEqual(show.exports, {})
+        self.assertEqual(after.stdout, "after=\n")
+
     def test_secrets_are_not_in_resolved_env(self):
         runner = YamlRunner(self.CONFIG)
 

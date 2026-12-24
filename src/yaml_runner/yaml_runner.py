@@ -188,7 +188,7 @@ class YamlRunner():
             *,
             timeout: float | None = None,
             hang_after: float | None = None,
-            secrets: dict[str, str] | None = None) -> list[CompletedCommand]:
+            secrets: dict[str, str | None] | None = None) -> list[CompletedCommand]:
         """
         This function runs a script with specified configuration and arguments,
         processing command line arguments and executing commands.
@@ -204,6 +204,8 @@ class YamlRunner():
             secrets (dict, Optional): Variables put in every command's environment
                 last, over everything else. They're never returned by
                 resolve_env() and a command can't replace them with XTS-EXPORT.
+                A value of None unsets the variable, whatever env or env_file
+                set: for a secret the caller declares but has no value for.
 
         Returns:
             list[CompletedCommand]: Returns a list of information about each command
@@ -403,7 +405,11 @@ class YamlRunner():
         env_resolver.apply_layers([layer for _, layer in planned.layers],
                                   variables, self._base_dir,
                                   pinned=frozenset(state.exports))
-        variables.update(state.secrets)
+        for name, value in state.secrets.items():
+            if value is None:
+                variables.pop(name, None)
+            else:
+                variables[name] = value
         return variables
 
     def run(
@@ -474,7 +480,7 @@ class _Planned:
 class _RunState:
     """What carries from one command to the next during execute()."""
     overrides: tuple
-    secrets: dict[str, str]
+    secrets: dict[str, str | None]
     exports: dict[str, str] = field(default_factory=dict)
 
 
