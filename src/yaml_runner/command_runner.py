@@ -41,6 +41,7 @@ never echoed; later commands in the same list see the variable.
 """
 import codecs
 import io
+import itertools
 import locale
 import os
 import re
@@ -142,8 +143,11 @@ def _run_command(command: str,
         env=env,
         start_new_session=supervised
     ) as proc:
-        stdout_reader = _StreamReader(proc.stdout, sys.stdout, activity, divert=sys.stderr)
-        stderr_reader = _StreamReader(proc.stderr, sys.stderr, activity)
+        # One counter for both streams, so the export read last wins.
+        order = itertools.count()
+        stdout_reader = _StreamReader(proc.stdout, sys.stdout, activity, order,
+                                      divert=sys.stderr)
+        stderr_reader = _StreamReader(proc.stderr, sys.stderr, activity, order)
         readers = (stdout_reader, stderr_reader)
         for reader in readers:
             reader.start()
@@ -172,7 +176,17 @@ def _run_command(command: str,
                             duration_s=time.monotonic() - start,
                             timed_out=reason is not None,
                             timeout_reason=reason,
-                            exports={**stdout_reader.exports, **stderr_reader.exports})
+                            exports=_merge_exports(stdout_reader, stderr_reader))
+
+
+def _merge_exports(*readers: "_StreamReader") -> dict[str, str]:
+    """Every stream's exports; where two set one key, the one read last wins."""
+    latest = {}
+    for reader in readers:
+        for key, (seq, value) in reader.ordered_exports.items():
+            if key not in latest or seq > latest[key][0]:
+                latest[key] = (seq, value)
+    return {key: value for key, (_, value) in latest.items()}
 
 
 def _supervise(proc: subprocess.Popen,
@@ -245,6 +259,7 @@ class _StreamReader(threading.Thread):
                  stream: io.IOBase,
                  output: io.TextIOBase,
                  activity: _Activity,
+                 order: "itertools.count",
                  divert: io.TextIOBase | None = None):
         super().__init__(daemon=True)
         # Read from a duplicate, so the descriptor stays ours even if a
@@ -257,7 +272,9 @@ class _StreamReader(threading.Thread):
         self._chunks: list[str] = []
         self._pending = ""
         self._mid_line = False
-        self.exports: dict[str, str] = {}
+        self._order = order
+        #: Each exported key with when it was read, counted across both streams.
+        self.ordered_exports: dict[str, tuple[int, str]] = {}
         self._decoder = codecs.getincrementaldecoder(
             locale.getpreferredencoding(False))(errors="replace")
 
@@ -321,6 +338,8 @@ class _StreamReader(threading.Thread):
                 return True
             if text.startswith(marker) and text[len(marker)] == " ":
                 return True
+            if text == marker + "\r":  # a CRLF line whose \n is still to come
+                return True
         return False
 
     def _line(self, line: str):
@@ -330,7 +349,7 @@ class _StreamReader(threading.Thread):
         if word == EXPORT_MARKER:
             key, sep, value = rest.partition("=")
             if sep and _ENV_NAME.match(key):
-                self.exports[key] = value
+                self.ordered_exports[key] = (next(self._order), value)
                 return
         if self._divert is not None and word in DIVERTED_MARKERS:
             self._divert.write(line)

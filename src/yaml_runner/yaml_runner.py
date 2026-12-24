@@ -188,7 +188,7 @@ class YamlRunner():
             *,
             timeout: float | None = None,
             hang_after: float | None = None,
-            secrets: dict[str, str] | None = None) -> list[CompletedCommand]:
+            secrets: dict[str, str | None] | None = None) -> list[CompletedCommand]:
         """
         This function runs a script with specified configuration and arguments,
         processing command line arguments and executing commands.
@@ -204,6 +204,8 @@ class YamlRunner():
             secrets (dict, Optional): Variables put in every command's environment
                 last, over everything else. They're never returned by
                 resolve_env() and a command can't replace them with XTS-EXPORT.
+                A value of None unsets the variable, whatever env or env_file
+                set: for a secret the caller declares but has no value for.
 
         Returns:
             list[CompletedCommand]: Returns a list of information about each command
@@ -363,16 +365,23 @@ class YamlRunner():
             return ok
 
         timeout, hang_after = state.overrides
-        completed = command_runner.run_commands(
-            planned.commands,
-            self._fail_fast,
-            timeout=_first_set(timeout, *planned.limits("timeout"), self._timeout),
-            hang_after=_first_set(hang_after, *planned.limits("hang_after"),
-                                  self._hang_after),
-            env=self._environment(planned, state),
-            protected=frozenset(state.secrets))
-        for result in completed:
-            state.exports.update(result.exports)
+        completed = []
+        # One command at a time, so the env layers expand again against what
+        # each command exported for the ones after it.
+        for command in planned.commands:
+            ran = command_runner.run_commands(
+                [command],
+                self._fail_fast,
+                timeout=_first_set(timeout, *planned.limits("timeout"), self._timeout),
+                hang_after=_first_set(hang_after, *planned.limits("hang_after"),
+                                      self._hang_after),
+                env=self._environment(planned, state),
+                protected=frozenset(state.secrets))
+            for result in ran:
+                state.exports.update(result.exports)
+            completed.extend(ran)
+            if self._fail_fast and any(result.exit_code > 0 for result in ran):
+                break
         if planned.label is not None:
             for result in completed:
                 result.step = planned.label
@@ -396,7 +405,11 @@ class YamlRunner():
         env_resolver.apply_layers([layer for _, layer in planned.layers],
                                   variables, self._base_dir,
                                   pinned=frozenset(state.exports))
-        variables.update(state.secrets)
+        for name, value in state.secrets.items():
+            if value is None:
+                variables.pop(name, None)
+            else:
+                variables[name] = value
         return variables
 
     def run(
@@ -467,7 +480,7 @@ class _Planned:
 class _RunState:
     """What carries from one command to the next during execute()."""
     overrides: tuple
-    secrets: dict[str, str]
+    secrets: dict[str, str | None]
     exports: dict[str, str] = field(default_factory=dict)
 
 

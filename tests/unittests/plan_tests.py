@@ -46,7 +46,8 @@ class PlanTests(unittest.TestCase):
         with patch("yaml_runner.yaml_runner.command_runner.run_commands") as run:
             run.return_value = []
             self.runner.execute(args)
-        return run.call_args.args[0]
+        # A list runs one command per call, so the env is rebuilt between them.
+        return [command for call in run.call_args_list for command in call.args[0]]
 
     def test_plan_matches_execute_for_single_list_and_passthrough(self):
         cases = [
@@ -64,7 +65,7 @@ class PlanTests(unittest.TestCase):
         self.assertEqual(self.runner.plan(["listed"]),
                          ["echo one", "echo two", "echo three"])
         self.assertEqual(self.runner.plan(["through", "x", "y"]),
-                         ["echo start", "echo x y"])
+                         ["set -- x y\necho start", "set -- x y\necho $@"])
 
     def test_plan_runs_nothing(self):
         with patch("yaml_runner.command_runner.subprocess.Popen") as popen, \

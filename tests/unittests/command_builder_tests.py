@@ -20,10 +20,15 @@
 # * limitations under the License.
 # *
 #* ******************************************************************************
+import io
+import os
+import tempfile
 import unittest
+from unittest.mock import patch
 
 from yaml_runner import command_builder
 from yaml_runner.models import ParsedCommand
+from yaml_runner.yaml_runner import YamlRunner
 
 class TestCommandBuilder(unittest.TestCase):
     """Test rendering ParsedCommands into concrete commands to be ran."""
@@ -95,7 +100,14 @@ class TestCommandBuilder(unittest.TestCase):
 
         result = command_builder.build_commands(parsed)
 
-        self.assertEqual(result, ["echo pass through"])
+        self.assertEqual(result, ["set -- pass through\necho $@"])
+
+    def test_arguments_are_quoted_for_the_shell(self):
+        parsed = ParsedCommand(commands=["echo $@"], passthrough=["b c", "it's", "$(x)"])
+
+        result = command_builder.build_commands(parsed)
+
+        self.assertEqual(result, ["set -- 'b c' 'it'\"'\"'s' '$(x)'\necho $@"])
 
     def test_repeated_passthrough_replacements(self):
         parsed = ParsedCommand(
@@ -105,16 +117,17 @@ class TestCommandBuilder(unittest.TestCase):
 
         result = command_builder.build_commands(parsed)
 
-        self.assertEqual(result, ["echo pass through pass through", "echo again pass through"])
+        self.assertEqual(result, ["set -- pass through\necho $@ $@",
+                                  "set -- pass through\necho again $@"])
 
-    def test_empty_passthrough_removes_placeholder(self):
+    def test_no_passthrough_leaves_the_command_alone(self):
         parsed = ParsedCommand(
             commands = ["echo $@"]
         )
 
         result = command_builder.build_commands(parsed)
 
-        self.assertEqual(result, ["echo "])
+        self.assertEqual(result, ["echo $@"])  # the shell gives $@ nothing
 
     def test_params_and_passthrough_together(self):
         parsed = ParsedCommand(
@@ -125,7 +138,48 @@ class TestCommandBuilder(unittest.TestCase):
 
         result = command_builder.build_commands(parsed)
 
-        self.assertEqual(result, ["echo Alice one two"])
+        self.assertEqual(result, ["set -- one two\necho Alice $@"])
+
+
+class PassthroughShellTests(unittest.TestCase):
+    """Passthrough arguments reach the shell as positional parameters (#31)."""
+    CONFIG = {"run": {"command": 'echo "at=[$@] star=[$*] n=$# one=[$1]"',
+                      "params": {"passthrough": True}}}
+
+    def run_with(self, config, *args):
+        out = io.StringIO()
+        with patch("sys.stdout", out):
+            [result] = YamlRunner(config).execute(["run", *args])
+        return result.stdout
+
+    def test_every_positional_form_sees_the_arguments(self):
+        self.assertEqual(self.run_with(self.CONFIG, "a", "b c"),
+                         "at=[a b c] star=[a b c] n=2 one=[a]\n")
+
+    def test_an_argument_with_a_space_stays_one_argument(self):
+        config = {"run": {"command": 'printf "<%s>" "$@"', "params": {"passthrough": True}}}
+        self.assertEqual(self.run_with(config, "a", "b c"), "<a><b c>")
+
+    def test_no_arguments_gives_no_empty_argument(self):
+        config = {"run": {"command": 'count() { echo n=$#; }; count "$@"',
+                          "params": {"passthrough": True}}}
+        self.assertEqual(self.run_with(config), "n=0\n")
+
+    def test_shell_text_in_an_argument_is_not_run(self):
+        with tempfile.TemporaryDirectory() as folder:
+            marker = os.path.join(folder, "ran")
+            self.run_with(self.CONFIG, f";touch {marker}", f"$(touch {marker})")
+            self.assertFalse(os.path.exists(marker))
+
+    def test_a_shell_function_keeps_its_own_arguments(self):
+        config = {"run": {"command": 'g() { echo "g:$@"; }; g x; echo "cmd:$@"',
+                          "params": {"passthrough": True}}}
+        self.assertEqual(self.run_with(config, "demo"), "g:x\ncmd:demo\n")
+
+    def test_braces_in_an_argument_are_not_rendered(self):
+        config = {"run": {"command": "echo {{name}} $@", "args": {"name": {}},
+                          "params": {"passthrough": True}}}
+        self.assertEqual(self.run_with(config, "Al", "{{name}}"), "Al {{name}}\n")
 
 if __name__ == "__main__":
     unittest.main()

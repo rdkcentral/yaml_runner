@@ -64,6 +64,10 @@ The tests verify the behavior of the script in the following scenarios:
   a sequence of commands but stops execution immediately upon encountering a failure,
   skipping any remaining commands.
   *(Test: `test_8_fail_fast_list`)*
+
+* Passthrough arguments reach the command as shell arguments: quoting holds,
+  `$#` counts them, and shell text in one is not run.
+  *(Test: `test_10_passthrough_arguments_keep_their_quoting`)*
 """
 
 
@@ -315,6 +319,45 @@ class SimpleCLITest(CLITest):
         self.assertTrue(result.stdout.startswith('ERROR: Failed to parse YAML config'),
                         result.stdout)
         self.assertNotIn('Traceback', result.stdout)
+
+    def test_10_passthrough_arguments_keep_their_quoting(self):
+        """Test that passthrough args reach the command as shell arguments (#31):
+        an argument with a space stays one argument, $# counts them, and shell
+        text in an argument is not run."""
+        with tempfile.TemporaryDirectory() as folder:
+            marker = path.join(folder, 'ran')
+            config = path.join(folder, 'config.yml')
+            with open(config, 'w', encoding='utf-8') as stream:
+                stream.write('show:\n'
+                             '  command: printf "<%s>" "$@"; echo " n=$#"\n'
+                             '  params:\n'
+                             '    passthrough: true\n')
+            result = subprocess.run(['yaml_runner', '--config', config, 'show',
+                                     'a', 'b c', f';touch {marker}'],
+                                    text=True,
+                                    stdout=subprocess.PIPE,
+                                    check=False)
+            self.assertEqual(result.returncode, 0, 'Test the exit code is zero')
+            self.assertEqual(result.stdout, f'<a><b c><;touch {marker}> n=3\n')
+            self.assertFalse(path.exists(marker), 'Test shell text in an argument is not run')
+
+    def test_11_help_after_passthrough_arguments_is_passed_through(self):
+        """Test that --help after a passthrough command's arguments goes to the
+        command, as in 2.2 (#38), while --help straight after it shows help."""
+        with tempfile.TemporaryDirectory() as folder:
+            config = path.join(folder, 'config.yml')
+            with open(config, 'w', encoding='utf-8') as stream:
+                stream.write('say:\n'
+                             '  command: echo "$@"\n'
+                             '  params:\n'
+                             '    passthrough: true\n')
+            result = subprocess.run(['yaml_runner', '--config', config, 'say', 'hi', '--help'],
+                                    text=True, stdout=subprocess.PIPE, check=False)
+            self.assertEqual(result.returncode, 0, 'Test the exit code is zero')
+            self.assertEqual(result.stdout, 'hi --help\n')
+            result = subprocess.run(['yaml_runner', '--config', config, 'say', '--help'],
+                                    text=True, stdout=subprocess.PIPE, check=False)
+            self.assertIn('PASSTHROUGH ENABLED', result.stdout)
 
 if __name__ == '__main__':
     unittest.main()

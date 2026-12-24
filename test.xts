@@ -1,0 +1,25 @@
+description: yaml_runner tests
+test:
+  description: Run yaml_runner's test suites
+  # $@ stays unquoted while xts runs yaml_runner 2.2, which pastes the
+  # arguments in as text: there "$@" with no arguments becomes "", and
+  # pytest then runs every test in the folder (#31). Quote it once xts
+  # pins a yaml_runner with the #31 fix (rdkcentral/xts_core#81).
+  core:
+    description: "L1-L3: config readers, parser, command builder, runner, env, steps, timeouts, plan"
+    level: L1-L3
+    covers: src/yaml_runner/*.py src/yaml_runner/config_readers/*.py
+    command: python -m pytest -q -p no:cacheprovider tests/unittests/*_tests.py --log-file=${XTS_RUN_DIR:-$(mktemp -d)}/log $@
+    params: {passthrough: true}
+  e2e:
+    description: "L5: the yaml_runner command as a user runs it, against the fixture configs"
+    level: L5
+    covers: src/yaml_runner/cli.py src/yaml_runner/yaml_runner_completion.py
+    command: cd tests/e2e_tests && python -m pytest -q -p no:cacheprovider *_tests.py --log-file=${XTS_RUN_DIR:-$(mktemp -d)}/log $@
+    params: {passthrough: true}
+  list:
+    description: "List every suite, then every test"
+    command: |
+      python3 -c "import yaml;[print(k,v['level'],v['covers']) for k,v in yaml.safe_load(open('test.xts'))['test'].items() if isinstance(v,dict) and 'level' in v]" 2>/dev/null || grep -E '^  [a-z0-9]+:|level:|covers:' test.xts
+      python -m pytest --collect-only -q -p no:cacheprovider tests/unittests/*_tests.py | grep '::'
+      cd tests/e2e_tests && python -m pytest --collect-only -q -p no:cacheprovider *_tests.py | grep '::'

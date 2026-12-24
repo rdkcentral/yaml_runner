@@ -149,6 +149,85 @@ class ParserTests(unittest.TestCase):
 
         self.assertEqual(result.passthrough, ["pass", "through"])
 
+    def test_options_after_passthrough_arguments_are_passed_through(self):
+        commands = {"run": CommandNode(command=["echo"], passthrough=True)}
+        parser = self.builder.build(commands)
+
+        result = parser.parse(["run", "hi", "--help", "-x"])
+
+        self.assertEqual(result.passthrough, ["hi", "--help", "-x"])
+
+    def test_an_unknown_option_before_the_arguments_keeps_its_place(self):
+        commands = {"run": CommandNode(command=["echo"], passthrough=True)}
+        parser = self.builder.build(commands)
+
+        result = parser.parse(["run", "-x", "hi", "--help"])
+
+        self.assertEqual(result.passthrough, ["-x", "hi", "--help"])
+
+    def test_help_straight_after_a_passthrough_command_shows_help(self):
+        commands = {"run": CommandNode(command=["echo"], passthrough=True)}
+        parser = self.builder.build(commands)
+
+        with redirect_stdout(io.StringIO()) as output, self.assertRaises(SystemExit):
+            parser.parse(["run", "--help"])
+        self.assertIn("PASSTHROUGH ENABLED", output.getvalue())
+
+    def test_declared_options_are_read_before_the_passthrough_arguments(self):
+        commands = {"run": CommandNode(
+            command=["echo"], passthrough=True,
+            arguments={"--name": ArgumentNode(description="A name")})}
+        parser = self.builder.build(commands)
+
+        result = parser.parse(["run", "--name", "x", "hi", "--name", "y"])
+
+        self.assertEqual(result.params["name"], "x")
+        self.assertEqual(result.passthrough, ["hi", "--name", "y"])
+
+    def _mode_and_name(self):
+        return self.builder.build({"run": CommandNode(
+            command=["echo"], passthrough=True,
+            arguments={"mode": ArgumentNode(),
+                       "--name": ArgumentNode(description="A name")})})
+
+    def test_declared_options_after_the_arguments_are_still_read(self):
+        result = self._mode_and_name().parse(["run", "build", "--name", "Alice"])
+
+        self.assertEqual(result.params["mode"], "build")
+        self.assertEqual(result.params["name"], "Alice")
+        self.assertEqual(result.passthrough, [])
+
+    def test_a_declared_option_written_with_equals_is_read(self):
+        result = self._mode_and_name().parse(["run", "build", "--name=Alice"])
+
+        self.assertEqual(result.params["name"], "Alice")
+        self.assertEqual(result.passthrough, [])
+
+    def test_passthrough_starts_at_the_first_extra_argument(self):
+        result = self._mode_and_name().parse(
+            ["run", "build", "--name", "Alice", "extra", "--name", "Bob", "--help"])
+
+        self.assertEqual(result.params["name"], "Alice")
+        self.assertEqual(result.passthrough, ["extra", "--name", "Bob", "--help"])
+
+    def test_options_after_a_double_dash_are_passed_through(self):
+        result = self._mode_and_name().parse(["run", "--", "build", "--name", "Alice"])
+
+        self.assertEqual(result.params["mode"], "build")
+        self.assertIsNone(result.params["name"])
+        self.assertEqual(result.passthrough, ["--name", "Alice"])
+
+    def test_help_straight_after_the_arguments_shows_help(self):
+        with redirect_stdout(io.StringIO()) as output, self.assertRaises(SystemExit):
+            self._mode_and_name().parse(["run", "build", "--help"])
+        self.assertIn("PASSTHROUGH ENABLED", output.getvalue())
+
+    def test_no_passthrough_arguments_gives_an_empty_list(self):
+        commands = {"run": CommandNode(command=["echo"], passthrough=True)}
+        parser = self.builder.build(commands)
+
+        self.assertEqual(parser.parse(["run"]).passthrough, [])
+
     def test_error_on_passthrough_when_not_enabled(self):
         commands = {
             "run": CommandNode(

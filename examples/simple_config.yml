@@ -33,7 +33,7 @@ run:
     command: echo $@
     params:
       # As the passthrough param has been set to true here
-      # the $@ in the command will substituted for all passed args after echo_passthrough
+      # the args passed after echo_passthrough are the command's $@, as in a shell script
       passthrough: true
   list:
     description: Run each command listed in the command.
@@ -45,8 +45,8 @@ run:
       - echo "echo 4"
   list_passthrough:
     description: Run each command listed, substituting the extra args in.
-    # As above, since passthrough is set to True all $@ will be replaced with all arguments
-    # following list_passthrough
+    # As above, since passthrough is set to True each command gets the arguments
+    # following list_passthrough as its $@
     command:
       - echo "echo 1"
       - echo "$@"

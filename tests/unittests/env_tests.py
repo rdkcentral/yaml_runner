@@ -212,6 +212,13 @@ class SecretTests(unittest.TestCase):
         self.assertEqual(show.exports, {})
         self.assertEqual(after.stdout, "after=s3cret\n")
 
+    def test_a_secret_of_none_is_unset_whatever_env_sets(self):
+        show, after = YamlRunner(self.CONFIG).execute(["both"], secrets={"TOKEN": None})
+
+        self.assertEqual(show.stdout, "token=\n")
+        self.assertEqual(show.exports, {})
+        self.assertEqual(after.stdout, "after=\n")
+
     def test_secrets_are_not_in_resolved_env(self):
         runner = YamlRunner(self.CONFIG)
 
@@ -295,6 +302,29 @@ class CleanStdoutTests(unittest.TestCase):
         self.assertEqual(out.getvalue(), "XTS-DEVICE password: \n")
         self.assertEqual(err.getvalue(), "XTS-PROGRESS 10%\n")
 
+
+
+class EdgeCaseTests(unittest.TestCase):
+    """Edge cases found on #29 (#33)."""
+    def test_the_export_written_last_wins_across_streams(self):
+        script = "echo XTS-EXPORT STAGE=old >&2; sleep 0.2; echo XTS-EXPORT STAGE=new"
+        [result] = command_runner.run_commands([script], True)
+        self.assertEqual(result.exports, {"STAGE": "new"})
+
+    def test_a_crlf_heartbeat_split_across_reads_goes_to_stderr(self):
+        script = "printf 'XTS-HEARTBEAT\\r'; sleep 0.3; printf '\\ndata\\n'"
+        out, err = io.StringIO(), io.StringIO()
+        with patch("sys.stdout", out), patch("sys.stderr", err):
+            command_runner.run_commands([script], True)
+        self.assertEqual(out.getvalue(), "data\n")
+        self.assertEqual(err.getvalue(), "XTS-HEARTBEAT\r\n")
+
+    def test_env_layers_expand_again_after_an_export_in_a_list(self):
+        runner = YamlRunner({"build": {
+            "command": ["echo XTS-EXPORT ROOT=/new", "echo $ROOT $IMAGE"],
+            "env": {"ROOT": "/old", "IMAGE": "${ROOT}/image.bin"}}})
+        _, second = runner.execute(["build"])
+        self.assertEqual(second.stdout, "/new /new/image.bin\n")
 
 if __name__ == "__main__":
     unittest.main()

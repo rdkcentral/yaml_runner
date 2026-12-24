@@ -21,33 +21,35 @@
 #* ******************************************************************************
 """Takes a parsed command with metadata and builds it into a list of commands to run."""
 import re
+import shlex
 
 from .models import ParsedCommand
 
 def build_commands(parsed: ParsedCommand) -> list[str]:
-    """Render command templates into concrete command strings by replacing
-    {{key}} in command templates with values in parsed_command.params.
+    """Render command templates into concrete command strings.
+
+    {{key}} is replaced with the value of params[key]. Passthrough arguments
+    are not pasted into the text: when there are any, the command starts by
+    making them the shell's positional parameters (``set -- 'a' 'b c'``), so
+    ``$@``, ``$*``, ``$#`` and ``$1`` work as in a shell script, quoting
+    holds, and nothing in an argument is run as shell code.
 
     Example:
         parsed_command.command = ["echo {{name}} $@"]
         parsed_command.params = {"name": "Benji"}
-        parsed_command.passthrough = ["!"]
+        parsed_command.passthrough = ["a b"]
 
-        Returns ["echo Benji !"]
+        Returns ["set -- 'a b'\necho Benji $@"], which prints "Benji a b".
     """
     return [_render(command, parsed) for command in parsed.commands]
 
-def _render(command_template: str, parsed: ParsedCommand):
-    """Augment command string with passed values.
-
-    Replace {{key}} in template with values from params and $@ with any extra
-    passthrough args.
-    """
-    command_template = command_template.replace("$@", " ".join(parsed.passthrough))
-
+def _render(command_template: str, parsed: ParsedCommand) -> str:
+    """Fill in {{key}} values, then set the passthrough arguments."""
     rendered = re.sub(
         r"\{\{(\w+)\}\}",
         lambda m: parsed.params.get(m.group(1), ""),
         command_template
     )
+    if parsed.passthrough:
+        rendered = f"set -- {shlex.join(parsed.passthrough)}\n{rendered}"
     return rendered

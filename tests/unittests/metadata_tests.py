@@ -137,7 +137,8 @@ class LegacyConfigTests(unittest.TestCase):
         [result] = runner.execute(["hello_world"])
 
         self.assertEqual((result.exit_code, result.stdout), (0, "hello world\n"))
-        self.assertEqual(runner.plan(["echo_passthrough", "a", "b"]), ["echo a b"])
+        self.assertEqual(runner.plan(["echo_passthrough", "a", "b"]),
+                         ["set -- a b\necho $@"])
 
     def test_hierarchical_example(self):
         runner = self._load("hierarchical_config.yml")
