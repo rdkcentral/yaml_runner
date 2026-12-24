@@ -49,10 +49,14 @@ class Parser:
         """
         try:
             namespace, passthrough = self._parser.parse_known_args(args)
+            moved = self._options_after_arguments(args, namespace)
+            if moved is not None:
+                namespace, passthrough = self._parser.parse_known_args(moved)
         except argparse.ArgumentError as e:
             raise InvalidCommandError(f"{e}") from e
 
         data = vars(namespace).copy()
+        data.pop("_yr_parser", None)
         try:
             commands = data.pop("command")
         except KeyError:
@@ -79,6 +83,41 @@ class Parser:
             from_step=from_step,
             only_step=only_step
         )
+
+    @staticmethod
+    def _options_after_arguments(
+            args: list[str],
+            namespace: argparse.Namespace
+    ) -> list[str] | None:
+        """Return ``args`` with the command's own options moved, or None.
+
+        The passthrough remainder starts straight after the command's last
+        argument, so it also takes options the command declares, such as
+        ``build --name x`` or ``build --help``. Those are read by the command
+        until the first extra argument; from there the rest of the line passes
+        through. The declared options are moved in front of the last
+        argument, where argparse reads them, and the line is parsed again.
+        """
+        rest = getattr(namespace, _REMAINDER, None) or []
+        leaf = getattr(namespace, "_yr_parser", None)
+        if not rest or leaf is None or args[len(args) - len(rest):] != rest:
+            return None
+        options = leaf._option_string_actions
+        count = 0
+        while count < len(rest):
+            word = rest[count]
+            action = options.get(word)
+            if action is None and word.startswith("--") and "=" in word:
+                if word.split("=", 1)[0] in options:
+                    count += 1
+                    continue
+            if action is None:
+                break
+            count += 1 if action.nargs == 0 else 2
+        if not count:
+            return None
+        head = args[:len(args) - len(rest)]
+        return head[:-1] + rest[:count] + head[-1:] + rest[count:]
 
     def get_completion(self, completion_shell: str):
         os.environ['_ARGPARSE_COMPLETE'] = completion_shell
@@ -194,6 +233,7 @@ class ParserBuilder:
         if passthrough and remainder:
             cmd_parser.add_argument(_REMAINDER, nargs=argparse.REMAINDER,
                                     help=argparse.SUPPRESS)
+            cmd_parser.set_defaults(_yr_parser=cmd_parser)
         if passthrough:
             cmd_parser.epilog = (
                "PASSTHROUGH ENABLED: Any additional arguments are passed through to the "
