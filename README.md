@@ -11,6 +11,8 @@ Python 3.10 or above is required by yaml_runner.
 pip install git+https://github.com/rdkcentral/yaml_runner.git@master
 ```
 
+On Windows, commands run in the bash of [Git for Windows](https://git-scm.com/download/win), which has to be installed.
+
 ## Usage
 
 ### CLI Usage

@@ -22,6 +22,7 @@
 #* ******************************************************************************
 """Tests for per-command timeouts and the hang check (yaml_runner #25)."""
 import os
+import sys
 import tempfile
 import time
 import unittest
@@ -48,6 +49,7 @@ def _gone(pid: int, wait_s: float = 3.0) -> bool:
 
 
 class TimeoutTests(unittest.TestCase):
+    @unittest.skipIf(sys.platform == "win32", "written for Unix; windows_tests.py has its own")
     def test_command_past_timeout_is_killed_with_its_children(self):
         with tempfile.TemporaryDirectory() as tmp:
             pidfile = os.path.join(tmp, "child.pid")
@@ -85,6 +87,7 @@ class TimeoutTests(unittest.TestCase):
         self.assertEqual(len(results), 1)
         self.assertTrue(results[0].timed_out)
 
+    @unittest.skipIf(sys.platform == "win32", "written for Unix; windows_tests.py has its own")
     def test_without_timeout_commands_share_our_session(self):
         [plain] = command_runner.run_commands(["ps -o sid= -p $$"], True)
         [timed] = command_runner.run_commands(["ps -o sid= -p $$"], True, timeout=10)
@@ -104,19 +107,20 @@ class HangCheckTests(unittest.TestCase):
         self.assertLess(result.duration_s, 5)
 
     def test_heartbeat_lines_keep_a_command_alive(self):
-        script = "for i in 1 2 3 4 5 6; do echo XTS-HEARTBEAT; sleep 0.2; done; echo done"
-        [result] = command_runner.run_commands([script], True, hang_after=0.6)
+        script = "for i in 1 2 3 4 5 6 7 8 9 10 11 12; do echo XTS-HEARTBEAT; sleep 0.2; done; echo done"
+        [result] = command_runner.run_commands([script], True, hang_after=2)
 
         self.assertFalse(result.timed_out)
         self.assertEqual(result.exit_code, 0)
-        self.assertGreater(result.duration_s, 0.6)
+        self.assertGreater(result.duration_s, 2)
 
     def test_output_without_newline_counts_as_activity(self):
-        script = "for i in 1 2 3 4 5 6; do printf .; sleep 0.2; done"
-        [result] = command_runner.run_commands([script], True, hang_after=0.6)
+        script = "for i in 1 2 3 4 5 6 7 8 9 10 11 12; do printf .; sleep 0.2; done"
+        [result] = command_runner.run_commands([script], True, hang_after=2)
 
         self.assertFalse(result.timed_out)
-        self.assertEqual(result.stdout, "......")
+        self.assertEqual(result.stdout, "." * 12)
+        self.assertGreater(result.duration_s, 2)
 
     def test_timeout_still_applies_to_a_chatty_command(self):
         script = "while true; do echo XTS-PROGRESS tick; sleep 0.1; done"
