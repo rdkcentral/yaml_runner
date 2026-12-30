@@ -33,6 +33,7 @@ try:
 except ImportError:
     from yaml import SafeLoader
 
+from . import windows
 from .exceptions import ConfigLoadError, YamlRunnerError
 import yaml_runner
 from yaml_runner.yaml_runner import YamlRunner
@@ -112,6 +113,7 @@ def _get_yr_settings(global_cfg:dict) -> dict:
     return settings
 
 def main():
+    windows.use_utf8_output()
     try:
         cli()
     except YamlRunnerError as e:

@@ -24,6 +24,7 @@
 import io
 import os
 import subprocess
+import sys
 import tempfile
 import threading
 import unittest
@@ -236,6 +237,7 @@ class ResolveEnvTests(unittest.TestCase):
         self.assertEqual(YamlRunner(self.CONFIG).resolve_env(["build"]),
                          {"ROOT": "/r", "OUT": "/r/out dir", "QUOTE": "it's", "GONE": None})
 
+    @unittest.skipIf(sys.platform == "win32", "evaluates the exports in sh")
     def test_env_exports_can_be_evaluated(self):
         exports = YamlRunner(self.CONFIG).env_exports(["build"])
 

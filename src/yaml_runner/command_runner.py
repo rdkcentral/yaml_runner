@@ -33,6 +33,9 @@ timeout or hang check, commands run exactly as in earlier releases, in
 yaml_runner's own process group, so terminal prompts and Ctrl-C behave as
 before.
 
+On Windows the shell is the bash of Git for Windows, and a job object
+takes the place of the process group (see ``windows``).
+
 Clean pipes: stdin is passed through to the command, and stdout carries
 only the command's own output. ``XTS-PROGRESS`` and ``XTS-HEARTBEAT`` lines
 a command writes to stdout are moved to stderr. ``XTS-EXPORT KEY=VALUE``
@@ -52,6 +55,7 @@ import threading
 import time
 from datetime import datetime, timezone
 
+from . import windows
 from .models import CompletedCommand
 
 #: Exit code given to a command stopped by a timeout or hang check.
@@ -135,14 +139,20 @@ def _run_command(command: str,
     activity = _Activity(start)
     reason = None
 
+    args = command
+    in_job = supervised and windows.IS_WINDOWS
+    if windows.IS_WINDOWS:
+        args, env = windows.shell(command, env)
     with subprocess.Popen(
-        command,
+        args,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
-        shell=True,
+        shell=not windows.IS_WINDOWS,
         env=env,
-        start_new_session=supervised
+        start_new_session=supervised,
+        creationflags=windows.CREATE_SUSPENDED if in_job else 0
     ) as proc:
+        job = windows.Job(proc) if in_job else None
         # One counter for both streams, so the export read last wins.
         order = itertools.count()
         stdout_reader = _StreamReader(proc.stdout, sys.stdout, activity, order,
@@ -154,10 +164,13 @@ def _run_command(command: str,
 
         if supervised:
             try:
-                reason = _supervise(proc, readers, start, timeout, hang_after, activity)
+                reason = _supervise(proc, readers, start, timeout, hang_after, activity, job)
             except KeyboardInterrupt:
-                _stop_group(proc)
+                _stop_group(proc, job)
                 raise
+            finally:
+                if job:
+                    job.close()
         return_code = proc.wait()
         for reader in readers:
             reader.join(_READER_JOIN_S if reason else None)
@@ -194,7 +207,8 @@ def _supervise(proc: subprocess.Popen,
                start: float,
                timeout: float | None,
                hang_after: float | None,
-               activity: "_Activity") -> str | None:
+               activity: "_Activity",
+               job: "windows.Job | None" = None) -> str | None:
     """Watch a command until it and its output streams finish.
 
     Returns None if it finished, or the reason it was stopped.
@@ -202,17 +216,23 @@ def _supervise(proc: subprocess.Popen,
     while proc.poll() is None or any(reader.is_alive() for reader in readers):
         now = time.monotonic()
         if timeout is not None and now - start >= timeout:
-            _stop_group(proc)
+            _stop_group(proc, job)
             return TIMEOUT_REASON
         if hang_after is not None and now - activity.last >= hang_after:
-            _stop_group(proc)
+            _stop_group(proc, job)
             return HANG_REASON
         time.sleep(_POLL_S)
     return None
 
 
-def _stop_group(proc: subprocess.Popen):
-    """Stop a command's whole process group: SIGTERM, then SIGKILL."""
+def _stop_group(proc: subprocess.Popen, job: "windows.Job | None" = None):
+    """Stop a command's whole process group: SIGTERM, then SIGKILL.
+
+    On Windows everything in the command's job is stopped at once.
+    """
+    if job:
+        job.stop()
+        return
     pgid = proc.pid
     if not _signal_group(pgid, signal.SIGTERM):
         return
@@ -276,7 +296,8 @@ class _StreamReader(threading.Thread):
         #: Each exported key with when it was read, counted across both streams.
         self.ordered_exports: dict[str, tuple[int, str]] = {}
         self._decoder = codecs.getincrementaldecoder(
-            locale.getpreferredencoding(False))(errors="replace")
+            "utf-8" if windows.IS_WINDOWS else locale.getpreferredencoding(False)
+        )(errors="replace")
 
     def run(self):
         try:
